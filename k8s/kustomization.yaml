@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Everything for Lab 05 / Lab 06 runs in this namespace.
+namespace: serviya
+
+resources:
+  - namespace.yaml
+  # --- backing services ---
+  - infra/mysql-serviya.yaml
+  - infra/mysql-notifications.yaml
+  - infra/rabbitmq.yaml
+  # --- application tier ---
+  - apps/backend.yaml
+  - apps/notifications-service.yaml
+  - apps/gateway-active.yaml
+  - apps/gateway-spare.yaml
+  - apps/gateway-service.yaml
+
+# The monolith bootstraps its schema from mysql/*.sql on first boot.
+# Files are copied into config/mysql-init so kustomize stays inside its root.
+configMapGenerator:
+  - name: mysql-init
+    files:
+      - config/mysql-init/01_create_database.sql
+      - config/mysql-init/02_populate_users_database.sql
+      - config/mysql-init/03_populate_categories_database.sql
+      - config/mysql-init/04_populate_services_database.sql
+      - config/mysql-init/05_populate_addresses_database.sql
+      - config/mysql-init/06_populate_offerer_profiles_database.sql
+      - config/mysql-init/07_populate_service_availabilities.sql
+      - config/mysql-init/08_populate_service_requests.sql
+      - config/mysql-init/09_populate_service_feedback.sql
+      - config/mysql-init/10_populate_reschedule_proposals.sql
+
+generatorOptions:
+  disableNameSuffixHash: true

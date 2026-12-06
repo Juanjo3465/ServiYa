@@ -16,3 +16,10 @@ AGENTS.md
 # La clave privada se genera en runtime dentro del volumen frontend_certs y NUNCA se versiona.
 /docs/lab04/*.crt
 /docs/lab04/*.key
+
+# Lab 05 / Lab 06 — generated Kubernetes Secret (created from .env, never commit)
+/k8s/secrets.yaml
+
+# Python bytecode
+__pycache__/
+*.pyc

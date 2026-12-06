@@ -33,6 +33,8 @@ microservicios definida en [`ESTADO-ACTUAL-Y-PLAN-FUTURO.md`](ESTADO-ACTUAL-Y-PL
 14. [Bug importante encontrado en `main`](#14-bug-importante-encontrado-en-main)
 15. [Lista de archivos que cambiaron](#15-lista-de-archivos-que-cambiaron)
 16. [Pendientes](#16-pendientes)
+17. [Lab 05 — Performance & Scalability (Load Balancer)](#lab-05--performance--scalability-load-balancer)
+18. [Lab 06 — Reliability (Kubernetes + Warm Spare)](#lab-06--reliability-kubernetes--warm-spare)
 
 ---
 
@@ -765,3 +767,28 @@ curl -v -X POST https://localhost:8443/api/v1/auth/login \
    project already has — rate limiting, JWT rotation with reuse detection, CORS
    allowlist, authorization checks — and remember that the `Secure` cookie attribute is
    only effective if every entry point to the app is HTTPS.
+
+---
+
+# Lab 05 — Performance & Scalability (Load Balancer)
+
+The **Load Balancer** pattern is implemented on the real `notifications-service` tier and measured
+with Apache JMeter before (1 replica) and after (3 replicas behind a Kubernetes `Service`).
+
+- Technical guide: [`docs/Lab5/README.md`](docs/Lab5/README.md)
+- JMeter plan: [`docs/Lab5/tests/performance/lb-flow.jmx`](docs/Lab5/tests/performance/lb-flow.jmx)
+- Results/evidence: [`docs/Lab5/evidence/results.md`](docs/Lab5/evidence/results.md)
+- Before/after view: [`docs/Lab5/diagrams/before-after.md`](docs/Lab5/diagrams/before-after.md)
+
+# Lab 06 — Reliability (Kubernetes + Warm Spare)
+
+Part A deploys the real `notifications-service` as a Kubernetes `Deployment` with 2 replicas behind a
+`NodePort` Service and demonstrates **self-healing** and **scaling**. Part B implements a
+**Passive/Warm Spare** on the API gateway with an independent failover drill (timestamps, RTO,
+availability).
+
+- Technical guide: [`docs/Lab6/README.md`](docs/Lab6/README.md)
+- Cluster view: [`docs/Lab6/diagrams/view-a-cluster.md`](docs/Lab6/diagrams/view-a-cluster.md)
+- Redundancy view: [`docs/Lab6/diagrams/view-b-redundancy.md`](docs/Lab6/diagrams/view-b-redundancy.md)
+- Evidence: [`docs/Lab6/evidence/`](docs/Lab6/evidence/)
+- Manifests: [`k8s/README.md`](k8s/README.md) · scripts: [`scripts/`](scripts/)

@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-uploads
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  labels: { app: backend }
+spec:
+  # The monolith owns a ReadWriteOnce uploads volume, so it stays single-replica.
+  # The 2-replica requirement of Lab 06 is satisfied by notifications-service.
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: backend }
+  template:
+    metadata:
+      labels: { app: backend }
+    spec:
+      containers:
+        - name: backend
+          image: serviya-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9090 }
+          envFrom:
+            - secretRef: { name: serviya-secrets }
+          env:
+            # Service DNS, not localhost. Explicit env overrides the same key from envFrom.
+            - name: DB_URL
+              value: jdbc:mysql://mysql-serviya:3306/marketplace_services?useUnicode=true&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC
+            - { name: RABBITMQ_HOST, value: rabbitmq }
+            - { name: UPLOAD_DIR, value: /data/uploads }
+            - { name: SERVER_PORT, value: "8080" }
+            - { name: MANAGEMENT_PORT, value: "9090" }
+            # Redis is intentionally not deployed in the minimal lab stack.
+            # The app tolerates it being down (locks/schedulers degrade, auth fail-open in the gateway).
+            - { name: REDIS_COORD_HOST, value: redis-coord }
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 9090 }
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 9090 }
+            initialDelaySeconds: 120
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "2", memory: 1Gi }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: backend-uploads }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  selector: { app: backend }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+    - { name: management, port: 9090, targetPort: 9090 }

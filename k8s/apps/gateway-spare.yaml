@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-spare
+  labels: { app: gateway, role: spare }
+spec:
+  # Warm spare: it runs with the same image/configuration and is Ready,
+  # but it is NOT selected by the gateway Service until promotion.
+  replicas: 1
+  selector:
+    matchLabels: { app: gateway, role: spare }
+  template:
+    metadata:
+      labels: { app: gateway, role: spare }
+    spec:
+      containers:
+        - name: gateway
+          image: serviya-gateway:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9090 }
+          envFrom:
+            - secretRef: { name: serviya-secrets }
+          env:
+            - { name: MONOLITH_URI, value: http://backend:8080 }
+            - { name: NOTIFICATIONS_SERVICE_URI, value: http://notifications-service:8082 }
+            - { name: CHAT_SERVICE_URI, value: http://chat-service:8000 }
+            - { name: CHAT_WS_URI, value: ws://chat-service:8000 }
+            - { name: JWT_JWKS_URI, value: http://backend:8080/.well-known/jwks.json }
+            - { name: JWT_ISSUER, value: https://auth.serviya.local }
+            - { name: JWT_AUDIENCE, value: marketplace-api }
+            - { name: GATEWAY_CORS_ALLOWED_ORIGINS, value: "http://localhost:5173,http://127.0.0.1:5173" }
+            - { name: RATE_LIMIT_ENABLED, value: "false" }
+            - { name: MANAGEMENT_PORT, value: "9090" }
+            - { name: REDIS_COORD_HOST, value: redis-coord }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 9090 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 9090 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
