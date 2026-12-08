@@ -38,22 +38,29 @@ spec:
             - name: DB_URL
               value: jdbc:mysql://mysql-serviya:3306/marketplace_services?useUnicode=true&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC
             - { name: RABBITMQ_HOST, value: rabbitmq }
+            # Service links inject RABBITMQ_PORT=tcp://...; the app expects an integer.
+            - { name: RABBITMQ_PORT, value: "5672" }
             - { name: UPLOAD_DIR, value: /data/uploads }
             - { name: SERVER_PORT, value: "8080" }
             - { name: MANAGEMENT_PORT, value: "9090" }
             # Redis is intentionally not deployed in the minimal lab stack.
             # The app tolerates it being down (locks/schedulers degrade, auth fail-open in the gateway).
+            # Keep redis-coord out of the readiness/liveness groups: its indicator is DOWN when the
+            # optional coordinator is absent, and that must not evict the Pod from the Service.
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED, value: "true" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE, value: "readinessState,db" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }
             - { name: REDIS_COORD_HOST, value: redis-coord }
           volumeMounts:
             - { name: uploads, mountPath: /data/uploads }
           readinessProbe:
-            httpGet: { path: /actuator/health, port: 9090 }
+            httpGet: { path: /actuator/health/readiness, port: 9090 }
             initialDelaySeconds: 40
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 30
           livenessProbe:
-            httpGet: { path: /actuator/health, port: 9090 }
+            httpGet: { path: /actuator/health/liveness, port: 9090 }
             initialDelaySeconds: 120
             periodSeconds: 20
             timeoutSeconds: 5

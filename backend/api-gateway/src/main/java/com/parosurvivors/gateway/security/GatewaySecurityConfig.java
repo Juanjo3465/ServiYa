@@ -147,6 +147,9 @@ public class GatewaySecurityConfig {
                 .authorizeExchange(exchange -> exchange
                         // Preflight CORS sin token.
                         .pathMatchers(HttpMethod.OPTIONS).permitAll()
+                        // Health del puerto de gestión (9090): lo consumen las probes de Kubernetes.
+                        // Sin esta regla el endpoint devuelve 401 y los Pods nunca llegan a Ready.
+                        .pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // WebSocket del chat: lo autentica el chat-service con un ticket de un solo uso en la
                         // query (los navegadores no pueden poner Authorization en el handshake WS), así que el
                         // borde lo deja pasar. Va ANTES de /api/chat/** para no exigirle Bearer. El JWKS NO se

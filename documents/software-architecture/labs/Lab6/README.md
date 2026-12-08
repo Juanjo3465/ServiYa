@@ -13,12 +13,12 @@ Selected redundancy pattern: **Passive Redundancy / Warm Spare** on the API gate
 
 ## 1. Team information
 
-| Member | Role |
-|---|---|
-| _<full name 1>_ | _<role>_ |
-| _<full name 2>_ | _<role>_ |
-| _<full name 3>_ | _<role>_ |
-| _<full name 4>_ | _<role>_ |
+| Member |
+|---|
+| Juan José Sánchez Mora |
+| Cristian David Arcia Quintero |
+| Fabián Andrés Rozo Rodríguez |
+| Ana Sofía Rodríguez Neira |
 
 - **Project:** ServiYa
 - **Selected Part B pattern:** Passive Redundancy (**Warm Spare**)
@@ -83,7 +83,9 @@ cluster, and this limitation is stated explicitly rather than hidden.
 Consequential parameters:
 
 - `replicas: 2` — normal condition required by the lab.
-- `readinessProbe` / `livenessProbe` on `/actuator/health` (management port `9090`). Only Ready Pods
+- `readinessProbe` / `livenessProbe` on `/actuator/health/readiness` and `/actuator/health/liveness`
+  (management port `9090`). The probe groups exclude the optional `redis-coord` health indicator,
+  which is DOWN in this minimal stack; only Ready Pods
   enter the `EndpointSlice`, so a starting Pod does not receive traffic.
 - `resources.requests/limits` — 100m/384Mi request, 1 CPU/768Mi limit.
 - `Service.type: NodePort`, `nodePort: 30082` — external client entry, as allowed by the lab.
@@ -91,11 +93,15 @@ Consequential parameters:
 ### 4.2 Commands
 
 ```bash
-minikube start --driver=docker --cpus=4 --memory=8192
-kubectl config use-context minikube
-
-kubectl apply -f k8s/namespace.yaml
+# 0) local secrets (required: the backend aborts with empty JWT/encryption keys)
+cp .env.example .env            # fill JWT_*, ENCRYPTION_KEY, NOTIFICATIONS_PAYLOAD_KEY, DB/RabbitMQ passwords
 python3 scripts/generate-secrets.py
+
+# 1) cluster + stack
+minikube start --driver=docker --cpus=4 --memory=7168 \
+  --ports=30080:30080 --ports=30082:30082
+kubectl config use-context minikube
+kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/secrets.yaml
 kubectl apply -k k8s/
 
@@ -103,6 +109,11 @@ kubectl -n serviya get nodes -o wide
 kubectl -n serviya get deployment,replicaset,pods,services -o wide
 kubectl -n serviya get endpointslice -l kubernetes.io/service-name=notifications-service -o wide
 ```
+
+> **Windows / Docker Desktop:** the node IP is not reachable from the host, so `--ports`
+> publishes both NodePorts on `127.0.0.1`. Use `127.0.0.1` instead of `$(minikube ip)` below,
+> and run the scripts from **Git Bash** (or WSL). On Linux the same commands work unchanged.
+> `scripts/apply-minikube.sh` already starts minikube with these ports.
 
 Create a real user and token for the routing test. **Register/login go through the gateway
 (:30080); the Part A Service is the direct NodePort (:30082):**
@@ -191,6 +202,12 @@ lives in the backend and MySQL, which are not part of this failover unit.
 The target is a lab target, not a production SLO. Measured values are recorded in
 [`evidence/part-b-failover.md`](evidence/part-b-failover.md).
 
+The probe targets the public route `GET /api/v1/services` (gateway → backend); `/.well-known/jwks.json`
+is deliberately not public at the edge. The watcher times the fault by polling
+`deployment/gateway-active .spec.replicas`, so the RTO is not inferred from probe timing, and it keeps
+probing for 600 s after the first 200 (`POST_SUCCESS_SECONDS`) so availability can be reported over a
+defined window as well as over the outage interval.
+
 ---
 
 ## 7. Part B — Implementation
@@ -218,6 +235,7 @@ manual operator actions. This distinction is stated explicitly, as the lab requi
 Terminal A:
 
 ```bash
+# Windows/Docker: URL=http://127.0.0.1:30080/api/v1/services
 ./scripts/failover-watch.sh
 ```
 
@@ -226,6 +244,9 @@ Terminal B (inject the fault):
 ```bash
 kubectl -n serviya scale deployment gateway-active --replicas=0
 ```
+
+The watcher prints the fault/detection/promotion/first-success timestamps, RTO, probe counts and both
+availability windows, then keeps probing for `POST_SUCCESS_SECONDS` (default 600 s) before exiting.
 
 After the first successful response, restore:
 

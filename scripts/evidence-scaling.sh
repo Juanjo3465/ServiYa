@@ -28,6 +28,7 @@ echo
 echo "== before =="
 kubectl -n "$NS" get deployment "$APP" -o wide
 kubectl -n "$NS" get pods -l "app=${APP}" -o wide
+kubectl -n "$NS" get endpointslice -l "kubernetes.io/service-name=${APP}" -o wide || true
 echo
 
 echo "== scale to ${TARGET} at $(date -Is) =="
@@ -36,8 +37,10 @@ kubectl -n "$NS" scale deployment "$APP" --replicas="$TARGET"
 kubectl -n "$NS" rollout status deployment "$APP" --timeout=240s
 END_EPOCH="$(date +%s)"
 echo "ready in $((END_EPOCH - START_EPOCH)) s"
+echo "readyReplicas=$(kubectl -n "$NS" get deployment "$APP" -o jsonpath='{.status.readyReplicas}')"
 kubectl -n "$NS" get deployment "$APP" -o wide
 kubectl -n "$NS" get pods -l "app=${APP}" -o wide
+kubectl -n "$NS" get endpointslice -l "kubernetes.io/service-name=${APP}" -o wide || true
 echo
 
 echo "== restore to ${NORMAL} at $(date -Is) =="
@@ -46,7 +49,9 @@ kubectl -n "$NS" scale deployment "$APP" --replicas="$NORMAL"
 kubectl -n "$NS" rollout status deployment "$APP" --timeout=240s
 RESTORE_END="$(date +%s)"
 echo "restored in $((RESTORE_END - RESTORE_START)) s"
+echo "readyReplicas=$(kubectl -n "$NS" get deployment "$APP" -o jsonpath='{.status.readyReplicas}')"
 kubectl -n "$NS" get deployment "$APP" -o wide
 kubectl -n "$NS" get pods -l "app=${APP}" -o wide
+kubectl -n "$NS" get endpointslice -l "kubernetes.io/service-name=${APP}" -o wide || true
 echo
 echo "### log: ${LOG}"

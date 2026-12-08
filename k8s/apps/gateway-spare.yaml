@@ -34,14 +34,18 @@ spec:
             - { name: RATE_LIMIT_ENABLED, value: "false" }
             - { name: MANAGEMENT_PORT, value: "9090" }
             - { name: REDIS_COORD_HOST, value: redis-coord }
+            # Optional redis-coord is absent in the minimal stack: keep it out of the probe groups.
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED, value: "true" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE, value: "readinessState" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }
           readinessProbe:
-            httpGet: { path: /actuator/health, port: 9090 }
+            httpGet: { path: /actuator/health/readiness, port: 9090 }
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 30
           livenessProbe:
-            httpGet: { path: /actuator/health, port: 9090 }
+            httpGet: { path: /actuator/health/liveness, port: 9090 }
             initialDelaySeconds: 60
             periodSeconds: 20
             timeoutSeconds: 5

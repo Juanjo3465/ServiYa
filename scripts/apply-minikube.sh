@@ -15,8 +15,12 @@ need minikube
 need kubectl
 need python3
 
-echo "==> starting minikube (single node, 8 GB)"
-minikube start --driver=docker --cpus=4 --memory=8192
+echo "==> starting minikube (single node, 7 GB, NodePorts published on 127.0.0.1)"
+# --ports publishes the NodePorts on the host. Required on Windows/macOS with
+# the Docker driver (the node IP is not reachable there); harmless on Linux
+# because the same NodePorts are also reachable through $(minikube ip).
+minikube start --driver=docker --cpus=4 --memory=7168 \
+  --ports=30080:30080 --ports=30082:30082
 kubectl config use-context minikube
 
 echo "==> building the three images"

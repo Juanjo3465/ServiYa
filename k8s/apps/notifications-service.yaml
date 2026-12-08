@@ -25,6 +25,8 @@ spec:
             - name: NOTIFICATIONS_DB_URL
               value: jdbc:mysql://mysql-notifications:3306/serviya_notifications?useUnicode=true&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC
             - { name: RABBITMQ_HOST, value: rabbitmq }
+            # Service links inject RABBITMQ_PORT=tcp://...; the app expects an integer.
+            - { name: RABBITMQ_PORT, value: "5672" }
             - { name: JWT_JWKS_URI, value: http://backend:8080/.well-known/jwks.json }
             - { name: JWT_ISSUER, value: https://auth.serviya.local }
             - { name: JWT_AUDIENCE, value: marketplace-api }
