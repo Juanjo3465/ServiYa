@@ -1,0 +1,390 @@
+================================================================================
+DTO GUIDE — Services Marketplace
+Conventions, decisions, flow, and mappers for implementing the project's DTOs.
+Document aimed at Claude Code to generate DTO and mapper PLACEHOLDERS.
+================================================================================
+
+HOW TO USE THIS DOCUMENT (for Claude Code)
+- This file defines DETERMINISTIC rules. Do not improvise different conventions.
+- Your task is to generate PLACEHOLDERS: the structure of classes/records and mappers,
+  with example fields and methods marked as // TODO. Do NOT implement business
+  logic or real mappings yet.
+- If a specific project detail does not appear here (e.g. the exact fields of
+  an entity), create it as a placeholder with // TODO and follow the conventions.
+- Paths are RELATIVE to the package of each module/feature. You already know the root
+  package; it is not repeated.
+
+--------------------------------------------------------------------------------
+0. PROJECT CONTEXT (fixed rules)
+--------------------------------------------------------------------------------
+- Java + Spring Boot 3.5.5. Hexagonal architecture, "Clean Architecture" school
+  (PORTS live in the application layer, NOT in the domain).
+- Organization: by FEATURE + LAYER ->  <feature>/{domain | application | infrastructure}
+- Mappers: MapStruct, always with @Mapper(componentModel = "spring").
+- ALL DTOs are Java records (not classes with getters/setters).
+- SPECIAL NAMING RULE: the suffix for WEB INPUT DTOs is "Form"
+  (NOT "Request"), because "ServiceRequest" is a domain ENTITY and "Request"
+  as a suffix would cause a collision (CreateServiceRequestRequest). ALWAYS use "Form".
+
+--------------------------------------------------------------------------------
+1. THE FOUR TYPES OF DTO (what they are, suffix, where they live)
+--------------------------------------------------------------------------------
+There are four types of DTO + a special case. The SUFFIX of the name always indicates
+the layer and the direction. Each type lives in ITS OWN FOLDER, whose name is the
+type's name (lowercase).
+
+(1) WEB INPUT  -> suffix "Form"
+    - JSON body coming from the client. It carries validation (Bean Validation) and,
+      optionally, OpenAPI @Schema.
+    - Location: infrastructure/dto/form/
+    - Prefix: imperative VERB. E.g.: RegisterUserForm, UpdateProfileForm.
+
+(2) WEB OUTPUT  -> suffix "Response"
+    - JSON returned to the client. Describes a representation of the resource.
+      Only @Schema (descriptive), never validation.
+    - Location: infrastructure/dto/response/
+    - Prefix: NOUN/resource (+ variant). E.g.: UserResponse, ServiceSummaryResponse.
+
+(3) APPLICATION INPUT  -> suffix "Command" (write) or "Query" (read)
+    - Intent that the controller passes to the use case. No web annotations or
+      validation annotations.
+    - Location: application/dto/command/   (write)
+                 application/dto/query/     (read)
+    - Prefix: imperative VERB. E.g.: RegisterUserCommand, SearchServicesQuery.
+
+(4) APPLICATION OUTPUT  -> suffix "Result" or "Item"
+    - ONLY in CQRS-light reads (screen listings with no logic). What the use case
+      returns when you do NOT want to go through a full domain entity.
+    - Location: application/dto/result/    (result of a use case)
+                 application/dto/item/      (row of a listing)
+    - Prefix: resource (+ variant). E.g.: ServiceSearchItem, UserMetricsResult.
+
+SPECIAL CASE — DOMAIN READ MODEL (no technical suffix)
+    - Reduced read that IS part of the domain (Reading option 1). It is NOT a
+      DTO; it has NO suffix and does not go in dto/.
+    - Location: domain/
+    - Name: resource + variant, no suffix. E.g.: UserSummary, ServiceListItem.
+
+--------------------------------------------------------------------------------
+2. NAMING CONVENTION (exact)
+--------------------------------------------------------------------------------
+2.1 DTOs (pattern <Prefix><Suffix>):
+  Form      ->  <Verb><Entity>Form         RegisterUserForm, CreateServiceForm
+  Response  ->  <Entity>[Variant]Response  UserResponse, ServiceDetailResponse,
+                                              ServiceSummaryResponse, OffererPublicProfileResponse
+  Command   ->  <Verb><Entity>Command      RegisterUserCommand, AcceptServiceRequestCommand
+  Query     ->  <Verb><Entity>Query        SearchServicesQuery, GetUserMetricsQuery
+  Result    ->  <Entity>[Variant]Result    UserMetricsResult, RegisterUserResult
+  Item      ->  <Entity>[Variant]Item      ServiceSearchItem
+  (domain) ->  <Entity><Variant>          UserSummary  (no suffix)
+
+  Prefix rule:
+    - INPUT (Form, Command, Query): imperative VERB (Register, Update, Create,
+      Accept, Cancel, Search, Get). Expresses intent.
+    - OUTPUT (Response, Result, Item, read model): NOUN/resource. Describes shape.
+
+2.2 PORTS AND ADAPTERS (they are not DTOs, but they fix the rest of the skeleton):
+  Input port (use case)  -> suffix "Port"
+        <Verb><Entity>Port            RegisterUserPort, SearchServicesPort
+        Location: application/port/in/
+  Output port (persistence)  -> suffix "PersistencePort"
+        <Entity>PersistencePort        UserPersistencePort, ServicePersistencePort
+        Location: application/port/out/
+  Input adapter (controller)
+        <Entity>Controller             Location: infrastructure/adapters/input/
+  OpenAPI documentation interface
+        <Entity>Api                    Location: infrastructure/adapters/input/api/
+  Output adapter (persistence)
+        <Entity>PersistenceAdapter     Location: infrastructure/adapters/output/
+  Spring Data JPA repository
+        <Entity>JpaRepository          Location: infrastructure/repositories/
+  JPA entity
+        <Entity>Entity                 Location: infrastructure/entities/
+  Web mapper
+        <Entity>WebMapper              Location: infrastructure/mappers/
+  Persistence mapper
+        <Entity>PersistenceMapper      Location: infrastructure/mappers/
+  Service (implements the input Port(s))
+        <Entity>Service                Location: application/service/
+
+--------------------------------------------------------------------------------
+3. DECISION: CREATE A NEW DTO OR REUSE AN EXISTING ONE?
+--------------------------------------------------------------------------------
+Principle: ONE DTO = ONE CONTRACT (one shape + one meaning). Reuse only if the
+contract is truly the same. Granularity is dictated by the contract, not by the method.
+
+3.1 FORMS (web input)  -> RULE: one per operation. Do NOT reuse.
+    Each operation has its own fields and validations. Examples for "user":
+      RegisterUserForm   (email, password, fullName)
+      UpdateProfileForm  (editable profile fields, without password)
+      ChangePasswordForm (oldPassword, newPassword)
+    PUT and PATCH of the same resource => different Forms (full vs. partial replacement).
+
+3.2 COMMANDS / QUERIES (application input) -> one per use case (same as Forms).
+    Normally there is one Command/Query per Form, with the same data but without
+    web annotations.
+
+3.3 RESPONSES (web output) -> REUSE when applicable; create new when it differs.
+    REUSE the same Response if: same field shape + same meaning +
+    same audience. (E.g.: registration, GET /users/{id}, and GET /users/me return
+    the user the same way => a single UserResponse.)
+
+    CREATE a NEW one if any of these signals applies:
+      [ ] The set of fields differs (one brings fields the other does not).
+      [ ] The level of detail differs (summary for listings vs. full detail)
+          -> ServiceSummaryResponse vs ServiceDetailResponse.
+      [ ] The audience / visibility differs (public view without PII vs. own view)
+          -> OffererPublicProfileResponse vs UserResponse.
+      [ ] There are mandatory fields in one case and optional/null in another.
+      [ ] The two endpoints will evolve separately (even if today they have the same
+          fields): do NOT reuse just because they coincide; reusing couples them.
+
+    ANTI-PATTERN TO AVOID: a "God DTO" with many optional/nullable fields used
+    everywhere. Prefer several small, honest DTOs.
+
+3.4 RESULTS / ITEMS (application output) -> one per read query.
+    They are created only when the read does NOT go through a full domain entity.
+
+--------------------------------------------------------------------------------
+4. COMPLETE FLOW (request -> response). Without ambiguity.
+--------------------------------------------------------------------------------
+WRITE (use case with business logic):
+
+  1. HTTP arrives with JSON.
+  2. Controller receives @Valid @RequestBody <Verb><Entity>Form  (shape validation here).
+  3. Controller: WebMapper.toCommand(form) -> <Verb><Entity>Command.
+  4. Controller calls: port.<method>(command).   (port = input port, <Verb><Entity>Port)
+  5. Service (implements the Port): uses the Command, creates/uses the DOMAIN ENTITY,
+     calls the output port (<Entity>PersistencePort). Returns the DOMAIN ENTITY.
+     >>> The Service NEVER returns or imports a Response/Form (that is web). <<<
+  6. Controller: WebMapper.toResponse(<domainEntity>) -> <Entity>Response.
+  7. Controller returns ResponseEntity<<Entity>Response>.
+
+SIMPLE READ (one resource, with rules or identity): same as write; the Service
+  returns the domain entity (or a domain read model), and the Controller
+  maps it to a Response.
+
+LISTING / SCREEN READ (CQRS-light, without business logic):
+
+  1. Controller receives parameters (query params) -> builds <Verb><Entity>Query.
+  2. Controller calls: port.<method>(query).
+  3. Service/query returns List<<Entity>Item> or <Entity>Result (application layer).
+  4. Controller: WebMapper.toResponse(item/result) -> <Entity>Response
+     (or exposes the Result directly if it matches the web contract).
+
+CROSS-CUTTING GOLDEN RULE (dependency direction):
+  - The object RETURNED by a Service is never an infrastructure type.
+  - application imports nothing from infrastructure (it knows neither Form nor Response).
+  - domain imports from neither application nor infrastructure.
+
+--------------------------------------------------------------------------------
+5. REQUIRED MAPPERS (which, where, what methods)
+--------------------------------------------------------------------------------
+Two mappers per feature, both MapStruct with @Mapper(componentModel = "spring").
+Both live in infrastructure/mappers/.
+
+5.1 WebMapper  (translates between web and application/domain)
+    Location: infrastructure/mappers/<Entity>WebMapper
+    Methods:
+      <Verb><Entity>Command toCommand(<Verb><Entity>Form form);
+      <Entity>Response        toResponse(<Entity> domainEntity);
+      // if there are CQRS-light reads:
+      <Entity>Response        toResponse(<Entity>Item item);   // or from Result
+
+5.2 PersistenceMapper  (translates between domain and JPA entity)
+    Location: infrastructure/mappers/<Entity>PersistenceMapper
+    Methods:
+      <Entity>Entity toEntity(<Entity> domainEntity);   // MapStruct copies field by field
+      <Entity>       toDomain(<Entity>Entity entity);
+
+    NOTE on immutable domain: if the domain entity uses factories (create/restore)
+    and a private constructor, toDomain CANNOT be auto-generated; implement it as a
+    default method that calls the reconstruction factory:
+      default <Entity> toDomain(<Entity>Entity e) {
+          return <Entity>.restore(e.getId(), /* ...fields... */);   // TODO complete
+      }
+
+5.3 Automatic mapping rules
+    - If Form and Command have the SAME field names, MapStruct maps on its own.
+    - If the names differ, annotate with @Mapping(source=..., target=...) // TODO.
+    - Do not manually map what MapStruct can infer by name.
+
+--------------------------------------------------------------------------------
+6. FOLDER STRUCTURE PER FEATURE (create exactly like this)
+--------------------------------------------------------------------------------
+<feature>
+├── domain
+│   ├── <Entity>.java                         (domain entity)
+│   ├── <Entity>Summary.java                  (domain read model, OPTIONAL, no suffix)
+│   └── exception/
+├── application
+│   ├── dto
+│   │   ├── command
+│   │   │   └── <Verb><Entity>Command.java
+│   │   ├── query
+│   │   │   └── <Verb><Entity>Query.java
+│   │   ├── result
+│   │   │   └── <Entity>Result.java
+│   │   └── item
+│   │       └── <Entity>Item.java
+│   ├── port
+│   │   ├── in
+│   │   │   └── <Verb><Entity>Port.java       (use case = input port)
+│   │   └── out
+│   │       └── <Entity>PersistencePort.java   (output port)
+│   └── service
+│       └── <Entity>Service.java               (implements the input Port(s))
+└── infrastructure
+    ├── adapters
+    │   ├── input
+    │   │   ├── <Entity>Controller.java
+    │   │   └── api
+    │   │       └── <Entity>Api.java            (OpenAPI documentation interface)
+    │   └── output
+    │       └── <Entity>PersistenceAdapter.java (implements <Entity>PersistencePort)
+    ├── repositories
+    │   └── <Entity>JpaRepository.java          (Spring Data JPA)
+    ├── entities
+    │   └── <Entity>Entity.java                 (JPA entity)
+    ├── mappers
+    │   ├── <Entity>WebMapper.java
+    │   └── <Entity>PersistenceMapper.java
+    └── dto
+        ├── form
+        │   └── <Verb><Entity>Form.java
+        └── response
+            └── <Entity>Response.java
+
+NOTE — the infrastructure layer is organized by artifact type: adapters/ (with
+input/ for the controller and its api/, and output/ for the persistence adapter),
+repositories/ (Spring Data JPA repositories), entities/ (JPA entities), mappers/
+(web and persistence), and dto/ (form and response).
+
+--------------------------------------------------------------------------------
+7. REFERENCE EXAMPLE A (WRITE): register a user, feature "users"
+--------------------------------------------------------------------------------
+// --- infrastructure/dto/form/RegisterUserForm.java
+public record RegisterUserForm(
+        @NotBlank @Email String email,           // TODO review validations
+        @NotBlank @Size(min = 8) String password,
+        @NotBlank String fullName) {}
+
+// --- infrastructure/dto/response/UserResponse.java
+@Schema(description = "A user's public data")          // TODO review
+public record UserResponse(
+        @Schema(accessMode = Schema.AccessMode.READ_ONLY) Integer id,
+        String email,
+        String fullName) {}
+
+// --- application/dto/command/RegisterUserCommand.java
+public record RegisterUserCommand(String email, String password, String fullName) {}
+
+// --- application/port/in/RegisterUserPort.java    (use case = input port)
+public interface RegisterUserPort {
+    User register(RegisterUserCommand command);   // returns DOMAIN ENTITY
+}
+
+// --- application/port/out/UserPersistencePort.java   (output port)
+public interface UserPersistencePort {
+    boolean existsByEmail(String email);          // TODO as needed
+    User save(User user);
+}
+
+// --- infrastructure/mappers/UserWebMapper.java
+@Mapper(componentModel = "spring")
+public interface UserWebMapper {
+    RegisterUserCommand toCommand(RegisterUserForm form);
+    UserResponse toResponse(User user);
+}
+
+// --- infrastructure/mappers/UserPersistenceMapper.java
+@Mapper(componentModel = "spring")
+public interface UserPersistenceMapper {
+    UserEntity toEntity(User user);
+    default User toDomain(UserEntity e) {
+        return User.restore(e.getId(), e.getEmail(), e.getPasswordHash(), e.getFullName()); // TODO
+    }
+}
+
+// --- infrastructure/adapters/input/UserController.java  (flow)
+@RestController
+public class UserController implements UserApi {          // UserApi in .../input/api/
+    private final RegisterUserPort registerUser;          // input port
+    private final UserWebMapper mapper;
+    // constructor with injection...
+    @Override @PostMapping("/api/v1/users")
+    public ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterUserForm form) {
+        User user = registerUser.register(mapper.toCommand(form));
+        return ResponseEntity.status(HttpStatus.CREATED).body(mapper.toResponse(user));
+    }
+}
+
+// --- application/service/UserService.java  (implements the input port)
+@Service
+public class UserService implements RegisterUserPort {
+    private final UserPersistencePort userPersistence;    // output port
+    // constructor...
+    @Override
+    public User register(RegisterUserCommand command) {
+        // TODO logic: validate, create domain object, persist
+        return userPersistence.save(/* domain User */ null); // TODO
+    }
+}
+
+--------------------------------------------------------------------------------
+8. REFERENCE EXAMPLE B (READ / CQRS-light): search services, feature "services"
+--------------------------------------------------------------------------------
+// --- application/dto/query/SearchServicesQuery.java   (application input, read)
+public record SearchServicesQuery(
+        String text, String category, Integer minRating, Pageable pageable) {}  // TODO fields
+
+// --- application/dto/item/ServiceSearchItem.java      (application output, listing row)
+public record ServiceSearchItem(
+        Integer id, String name, String offererName, double avgRating, BigDecimal price) {} // TODO
+
+// --- application/port/in/SearchServicesPort.java
+public interface SearchServicesPort {
+    List<ServiceSearchItem> search(SearchServicesQuery query);   // does NOT go through domain
+}
+
+// --- infrastructure/dto/response/ServiceSummaryResponse.java
+public record ServiceSummaryResponse(
+        Integer id, String name, String offererName, double avgRating, BigDecimal price) {} // TODO
+
+// --- infrastructure/mappers/ServiceWebMapper.java
+@Mapper(componentModel = "spring")
+public interface ServiceWebMapper {
+    ServiceSummaryResponse toResponse(ServiceSearchItem item);
+    // (other methods for writes of the services feature)
+}
+
+--------------------------------------------------------------------------------
+9. CONCRETE INSTRUCTIONS FOR GENERATING THE PLACEHOLDERS
+--------------------------------------------------------------------------------
+For each USE CASE of a feature, generate:
+  [ ] The Form (if it has client input)                 -> infrastructure/dto/form
+  [ ] The Command (write) or Query (read)               -> application/dto/command | query
+  [ ] The Response                                      -> infrastructure/dto/response
+  [ ] The Result/Item ONLY if it is a CQRS-light read   -> application/dto/result | item
+  [ ] The input port <Verb><Entity>Port                 -> application/port/in
+  [ ] The output port <Entity>PersistencePort           -> application/port/out (if it touches persistence)
+  [ ] The corresponding methods in the WebMapper        -> infrastructure/mappers
+  [ ] The corresponding methods in the PersistenceMapper -> infrastructure/mappers
+
+Rules for the placeholders:
+  [ ] All DTOs as records.
+  [ ] Forms: include example validation annotations + // TODO.
+  [ ] Responses: include example @Schema + // TODO; no validation.
+  [ ] Unknown fields: declare them as a placeholder with // TODO (do not invent
+      business rules).
+  [ ] Do NOT implement logic in the Service: leave the method with // TODO.
+  [ ] Respect the dependency direction from point 4 (golden rule).
+  [ ] Respect EXACTLY the naming from point 2 and the folders from point 6.
+  [ ] Remember: web input suffix = "Form" (never "Request").
+  [ ] Input port = suffix "Port"; output port = suffix "PersistencePort".
+  [ ] Each DTO type in its folder: form, response (infrastructure/dto) and
+      command, query, result, item (application/dto).
+
+================================================================================
+END OF THE GUIDE
+================================================================================

@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-active
+  labels: { app: gateway, role: active }
+spec:
+  # Lab 06 Part B: active member of the Warm Spare pair.
+  # It is the only role selected by the gateway Service under normal conditions.
+  replicas: 1
+  selector:
+    matchLabels: { app: gateway, role: active }
+  template:
+    metadata:
+      labels: { app: gateway, role: active }
+    spec:
+      containers:
+        - name: gateway
+          image: serviya-gateway:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9090 }
+          envFrom:
+            - secretRef: { name: serviya-secrets }
+          env:
+            - { name: MONOLITH_URI, value: http://backend:8080 }
+            - { name: NOTIFICATIONS_SERVICE_URI, value: http://notifications-service:8082 }
+            - { name: CHAT_SERVICE_URI, value: http://chat-service:8000 }
+            - { name: CHAT_WS_URI, value: ws://chat-service:8000 }
+            - { name: JWT_JWKS_URI, value: http://backend:8080/.well-known/jwks.json }
+            - { name: JWT_ISSUER, value: https://auth.serviya.local }
+            - { name: JWT_AUDIENCE, value: marketplace-api }
+            - { name: GATEWAY_CORS_ALLOWED_ORIGINS, value: "http://localhost:5173,http://127.0.0.1:5173" }
+            # Lab 05 measures the Load Balancer, not Throttling: keep quotas out of the result.
+            - { name: RATE_LIMIT_ENABLED, value: "false" }
+            - { name: MANAGEMENT_PORT, value: "9090" }
+            # Redis is not deployed in the minimal stack; min_iat is fail-open.
+            - { name: REDIS_COORD_HOST, value: redis-coord }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 9090 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 9090 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }

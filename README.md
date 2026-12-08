@@ -5,13 +5,13 @@ en un **microservicio independiente**, con un **API gateway** delante. Es el pri
 microservicios definida en [`ESTADO-ACTUAL-Y-PLAN-FUTURO.md`](ESTADO-ACTUAL-Y-PLAN-FUTURO.md) (§7.4, paso 1).
 
 > La referencia técnica completa (contrato del mensaje, modos de fallo, migración de datos) está en
-> [`documents/microservicios/notifications-service.md`](documents/microservicios/notifications-service.md).
+> [`documents/software-architecture/microservicios/notifications-service.md`](documents/software-architecture/microservicios/notifications-service.md).
 > Este README es la versión explicada para leer de corrido.
 >
 > **Lab 04 — Security (2026-II):** this repository also implements the **Secure Channel**
 > pattern at the edge. See [Lab 04 — Security: Secure Channel](#lab-04--security-secure-channel-2026-ii)
 > at the end of this document, and the captured evidence in
-> [`docs/lab04/`](docs/lab04/).
+> [`documents/software-architecture/labs/lab04/`](documents/software-architecture/labs/lab04/).
 
 ---
 
@@ -33,6 +33,8 @@ microservicios definida en [`ESTADO-ACTUAL-Y-PLAN-FUTURO.md`](ESTADO-ACTUAL-Y-PL
 14. [Bug importante encontrado en `main`](#14-bug-importante-encontrado-en-main)
 15. [Lista de archivos que cambiaron](#15-lista-de-archivos-que-cambiaron)
 16. [Pendientes](#16-pendientes)
+17. [Lab 05 — Performance & Scalability (Load Balancer)](#lab-05--performance--scalability-load-balancer)
+18. [Lab 06 — Reliability (Kubernetes + Warm Spare)](#lab-06--reliability-kubernetes--warm-spare)
 
 ---
 
@@ -403,7 +405,7 @@ Mientras se hacía este trabajo se encontró un **bug grave que ya existía en `
 - `backend/notifications-service/`: el microservicio completo (código, tests, Dockerfile, migración Flyway).
 - `backend/api-gateway/`: el API gateway (código, test, Dockerfile).
 - `backend/serviya/.../notifications/`: el cliente del monolito (outbox, relay, sellado, adaptador de correo) y sus tests.
-- `documents/microservicios/notifications-service.md`: la documentación técnica detallada.
+- `documents/software-architecture/microservicios/notifications-service.md`: la documentación técnica detallada.
 
 **Modificados**
 - `docker-compose.yml`: gateway, microservicio, RabbitMQ y la BD nueva; el monolito ya no se publica al host.
@@ -414,7 +416,7 @@ Mientras se hacía este trabajo se encontró un **bug grave que ya existía en `
 - `mysql/01_create_database.sql`: se quitaron las 3 tablas de notificaciones y se añadió `notification_outbox`.
 - `.env.example`: variables nuevas.
 - `infra/redis/*`: usuario ACL nuevo y activación del sondeo de Redis.
-- `ESTADO-ACTUAL-Y-PLAN-FUTURO.md`, `documents/GUIA-EJECUCION-SERVIYA.md` y `documents/redis/servicios-y-usuarios.md`: documentación actualizada.
+- `ESTADO-ACTUAL-Y-PLAN-FUTURO.md`, `documents/software-architecture/GUIA-EJECUCION-SERVIYA.md` y `documents/software-architecture/redis/servicios-y-usuarios.md`: documentación actualizada.
 
 **Eliminados**
 - Los 40 archivos del módulo de notificaciones en el monolito (ahora viven en el microservicio).
@@ -587,7 +589,7 @@ protect data on the wire; only transport encryption can.
 | `docker-compose.yml` | Publishes `8443:443`, mounts `frontend_certs`, adds `https://*:8443` to the gateway CORS allowlist, sets `JWT_REFRESH_COOKIE_SECURE` default to `true`. |
 | `docker-compose.dev.yml` | Forces `JWT_REFRESH_COOKIE_SECURE=false` for the HTTP Vite dev server (`:5173`). |
 | `.env.example` | Documents `JWT_REFRESH_COOKIE_SECURE=true`. |
-| `docs/lab04/*` | Baseline and after evidence. |
+| `documents/software-architecture/labs/lab04/*` | Baseline and after evidence. |
 
 ### 5.3 Steps
 
@@ -604,7 +606,7 @@ docker compose up -d
 docker compose logs frontend | grep dev-tls
 
 # 4. Export the dev certificate for explicit trust (never use curl -k)
-docker compose cp frontend:/etc/nginx/certs/dev.crt ./docs/lab04/dev.crt
+docker compose cp frontend:/etc/nginx/certs/dev.crt ./documents/software-architecture/labs/lab04/dev.crt
 
 # 5. Verify (see §7)
 ```
@@ -689,8 +691,8 @@ The pattern did not add a control; it made an existing one usable.
 
 ## 7. Verification and results
 
-Full transcripts: [`docs/lab04/evidence-baseline.md`](docs/lab04/evidence-baseline.md) and
-[`docs/lab04/evidence-after.md`](docs/lab04/evidence-after.md).
+Full transcripts: [`documents/software-architecture/labs/lab04/evidence-baseline.md`](documents/software-architecture/labs/lab04/evidence-baseline.md) and
+[`documents/software-architecture/labs/lab04/evidence-after.md`](documents/software-architecture/labs/lab04/evidence-after.md).
 
 ### 7.1 Commands (reproducible, no `-k`)
 
@@ -700,18 +702,18 @@ curl -sI http://localhost:8081/ | head -3
 curl -sI http://localhost:8081/ | grep -i '^location'
 
 # Legitimate path: HTTPS with explicit trust
-docker compose cp frontend:/etc/nginx/certs/dev.crt ./docs/lab04/dev.crt
-curl -Iv --cacert ./docs/lab04/dev.crt https://localhost:8443/
-curl -Iv --cacert ./docs/lab04/dev.crt https://localhost:8443/api/v1/categories
+docker compose cp frontend:/etc/nginx/certs/dev.crt ./documents/software-architecture/labs/lab04/dev.crt
+curl -Iv --cacert ./documents/software-architecture/labs/lab04/dev.crt https://localhost:8443/
+curl -Iv --cacert ./documents/software-architecture/labs/lab04/dev.crt https://localhost:8443/api/v1/categories
 curl -s -o /dev/null -w 'verify=%{ssl_verify_result} http=%{http_version}\n' \
-     --cacert ./docs/lab04/dev.crt https://localhost:8443/
+     --cacert ./documents/software-architecture/labs/lab04/dev.crt https://localhost:8443/
 
 # Negotiated protocol and certificate
 openssl s_client -connect localhost:8443 -servername localhost </dev/null
 
 # Refresh cookie attribute (requires the full stack running)
 curl -v -X POST https://localhost:8443/api/v1/auth/login \
-     --cacert ./docs/lab04/dev.crt -H 'Content-Type: application/json' \
+     --cacert ./documents/software-architecture/labs/lab04/dev.crt -H 'Content-Type: application/json' \
      -d '{"email":"<test user>","password":"<test pass>"}' 2>&1 | grep -i set-cookie
 ```
 
@@ -765,3 +767,28 @@ curl -v -X POST https://localhost:8443/api/v1/auth/login \
    project already has — rate limiting, JWT rotation with reuse detection, CORS
    allowlist, authorization checks — and remember that the `Secure` cookie attribute is
    only effective if every entry point to the app is HTTPS.
+
+---
+
+# Lab 05 — Performance & Scalability (Load Balancer)
+
+The **Load Balancer** pattern is implemented on the real `notifications-service` tier and measured
+with Apache JMeter before (1 replica) and after (3 replicas behind a Kubernetes `Service`).
+
+- Technical guide: [`documents/software-architecture/labs/Lab5/README.md`](documents/software-architecture/labs/Lab5/README.md)
+- JMeter plan: [`documents/software-architecture/labs/Lab5/tests/performance/lb-flow.jmx`](documents/software-architecture/labs/Lab5/tests/performance/lb-flow.jmx)
+- Results/evidence: [`documents/software-architecture/labs/Lab5/evidence/results.md`](documents/software-architecture/labs/Lab5/evidence/results.md)
+- Before/after view: [`documents/software-architecture/labs/Lab5/diagrams/before-after.md`](documents/software-architecture/labs/Lab5/diagrams/before-after.md)
+
+# Lab 06 — Reliability (Kubernetes + Warm Spare)
+
+Part A deploys the real `notifications-service` as a Kubernetes `Deployment` with 2 replicas behind a
+`NodePort` Service and demonstrates **self-healing** and **scaling**. Part B implements a
+**Passive/Warm Spare** on the API gateway with an independent failover drill (timestamps, RTO,
+availability).
+
+- Technical guide: [`documents/software-architecture/labs/Lab6/README.md`](documents/software-architecture/labs/Lab6/README.md)
+- Cluster view: [`documents/software-architecture/labs/Lab6/diagrams/view-a-cluster.md`](documents/software-architecture/labs/Lab6/diagrams/view-a-cluster.md)
+- Redundancy view: [`documents/software-architecture/labs/Lab6/diagrams/view-b-redundancy.md`](documents/software-architecture/labs/Lab6/diagrams/view-b-redundancy.md)
+- Evidence: [`documents/software-architecture/labs/Lab6/evidence/`](documents/software-architecture/labs/Lab6/evidence/)
+- Manifests: [`k8s/README.md`](k8s/README.md) · scripts: [`scripts/`](scripts/)
