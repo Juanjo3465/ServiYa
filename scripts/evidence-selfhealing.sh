@@ -6,7 +6,7 @@
 #
 #   ./scripts/evidence-selfhealing.sh
 #
-# Output is appended to docs/Lab6/evidence/raw/selfhealing-<timestamp>.log
+# Output is appended to documents/software-architecture/labs/Lab6/evidence/raw/selfhealing-<timestamp>.log
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,7 +15,7 @@ cd "$ROOT"
 NS="${NS:-serviya}"
 APP="${APP:-notifications-service}"
 DESIRED="${DESIRED:-2}"
-OUT_DIR="docs/Lab6/evidence/raw"
+OUT_DIR="documents/software-architecture/labs/Lab6/evidence/raw"
 mkdir -p "$OUT_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 LOG="$OUT_DIR/selfhealing-${STAMP}.log"

@@ -4,9 +4,9 @@
 /.claude/
 AGENTS.md
 /.env
-/documents/project-structure/estado-frontend-pendientes.md
+/documents/software-architecture/project-structure/estado-frontend-pendientes.md
 
-# Redis (infra) — secretos y archivos generados (ver documents/redis/ guia §4)
+# Redis (infra) — secretos y archivos generados (ver documents/software-architecture/redis/ guia §4)
 /infra/redis/.env
 /infra/redis/acl/users*.acl
 *.rdb
@@ -14,8 +14,8 @@ AGENTS.md
 
 # Lab 04 (Secure Channel) — certificado dev exportado para `curl --cacert`.
 # La clave privada se genera en runtime dentro del volumen frontend_certs y NUNCA se versiona.
-/docs/lab04/*.crt
-/docs/lab04/*.key
+/documents/software-architecture/labs/lab04/*.crt
+/documents/software-architecture/labs/lab04/*.key
 
 # Lab 05 / Lab 06 — generated Kubernetes Secret (created from .env, never commit)
 /k8s/secrets.yaml

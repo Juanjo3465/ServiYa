@@ -8,10 +8,10 @@ Expected file names (in --dir):
 
 Run headless JMeter like this:
 
-    jmeter -n -t docs/Lab5/tests/performance/lb-flow.jmx \
+    jmeter -n -t documents/software-architecture/labs/Lab5/tests/performance/lb-flow.jmx \
       -Jthreads=50 -Jramp=10 -Jduration=60 \
       -Jhost=$(minikube ip) -Jport=30080 \
-      -l docs/Lab5/evidence/raw/before-50.jtl
+      -l documents/software-architecture/labs/Lab5/evidence/raw/before-50.jtl
 
 Then:
 
@@ -74,8 +74,8 @@ def parse_name(path: Path) -> tuple[str, int] | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir", default="docs/Lab5/evidence/raw")
-    parser.add_argument("--out", default="docs/Lab5/charts")
+    parser.add_argument("--dir", default="documents/software-architecture/labs/Lab5/evidence/raw")
+    parser.add_argument("--out", default="documents/software-architecture/labs/Lab5/charts")
     args = parser.parse_args()
 
     raw_dir = Path(args.dir)
