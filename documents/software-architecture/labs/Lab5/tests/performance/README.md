@@ -30,6 +30,8 @@ new `.jtl` and an **empty** `-o` directory for every run.
 ## Notes
 
 - Credentials are **not** embedded in the `.jmx`: `-Jemail` and `-Jpassword` are required.
+- The login sampler sends raw JSON, so it carries a `Content-Type: application/json` header manager;
+  without it Spring rejects the body (`text/plain` is not supported).
 - The password contains `!`; quote it in the shell.
 - The access token TTL is 15 min; a 60 s run is safe. For longer runs, increase `-Jduration`
   carefully or use a refresh step.
