@@ -13,12 +13,12 @@ Target of the study: the `notifications-service` tier, reached through the API g
 
 ## 1. Team information
 
-| Member | Role |
-|---|---|
-| Juan Jose Sanchez Mora |
+| Member |
+|---|
+| Juan José Sánchez Mora |
 | Cristian David Arcia Quintero |
-| Ana Sofia Rodriguez Neira | 
-| Fabian Andres Rozo Rodriguez | 
+| Ana Sofía Rodríguez Neira |
+| Fabián Andrés Rozo Rodríguez |
 
 - **Project:** ServiYa
 - **Selected pattern:** Load Balancer
@@ -262,6 +262,40 @@ Measured values are in [`evidence/results.md`](evidence/results.md). Observation
   but not database capacity; throttling would turn saturation into controlled 429s (better tail
   behaviour, lower throughput). Neither fixes the single MySQL dependency — indexes, read replicas
   or caching would.
+
+### 9.1 Expected behaviour with better-resourced runs
+
+The measured curve is bounded by the test environment, not only by the pattern. Under more free
+CPU/RAM — and ideally with JMeter on a separate machine — the expected behaviour is:
+
+- **Less noise and no cold-start distortion.** With RAM free, the Docker VM stops paging and the
+  JVMs (JMeter, gateway, notifications, MySQL) stop competing for pages. Repeated runs would produce
+  much tighter values, and the 1-user before/after gap would stop being dominated by warm-up.
+- **Fewer client timeouts, so the tail becomes real.** Today p95 is pinned at ~15 s because of the
+  JMeter `response_timeout=15000`: anything slower is recorded as a `SocketTimeoutException`. With
+  enough CPU for JMeter and the cluster, most requests would finish below 15 s, so p95 would show
+  the actual tail and the large timeout blocks would largely disappear.
+- **The knee moves to higher concurrency.** Throughput would rise more steadily with users and then
+  flatten when a real bottleneck is reached, instead of latency exploding at low concurrency.
+  Latency follows Little's law: at low concurrency throughput ≈ users / latency; after saturation,
+  extra users only add queueing time.
+- **A clearer before/after signal.** One replica would saturate earlier and three replicas would
+  scale closer to linearly until the shared database becomes the limiter, making the benefit of the
+  Load Balancer more convincing than the current +52 % to +202 %.
+
+What would **not** change:
+
+| Constraint | Effect even with free host resources |
+|---|---|
+| `mysql-notifications` limited to 1 CPU / 1 GiB | The shared database remains the bottleneck; more notification replicas cannot exceed what one MySQL pod serves |
+| Each `notifications-service` Pod limited to 1 CPU | Throughput scales with replicas only up to three CPUs, then per-Pod CPU caps |
+| Single-node cluster | No node-level redundancy; all Pods still share one kernel and one disk |
+| 15 s JMeter timeout | Still censors anything slower; lowering it would increase errors, raising it would reveal a longer tail |
+| One run per level | Still no confidence interval; three repeats would be needed to claim stability |
+
+**Practical consequence:** better host resources alone are unlikely to reach the Lab 05 target
+(p95 ≤ 500 ms and < 1 % errors at 200 users). The next levers are the shared database's limits,
+indexing/query cost, and possibly read replicas or caching — not only more notification replicas.
 
 ---
 

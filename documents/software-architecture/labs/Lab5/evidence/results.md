@@ -95,3 +95,12 @@ Total samples: 13 720 before + 23 221 after = 36 941; overall error rate 10.36 %
 applications were open on the host during the runs (shared CPU/RAM with desktop use), single-node
 cluster, read-only endpoint, 15 s client timeout censoring the tail. These bound how far the numbers
 generalize; the before/after comparison is still fair because both phases use the same setup.
+
+**Expected behaviour with more resources:** with free CPU/RAM — and ideally JMeter on a separate
+machine — the noise and the cold-start distortion would shrink, most of the 15 s client timeouts would
+disappear (so p95 would show the real tail), the knee would move to higher concurrency, and the
+1-vs-3-replica difference would become cleaner and larger. What would not change is the ceiling
+imposed by the shared `mysql-notifications` pod (1 CPU / 1 GiB), the per-pod 1 CPU limits, the
+single-node cluster, the 15 s timeout and the single run per level. Better host resources alone are
+therefore unlikely to reach p95 ≤ 500 ms and < 1 % errors at 200 users; indexing, query cost and
+database capacity/scaling are the next levers. See `README.md` §9.1.
