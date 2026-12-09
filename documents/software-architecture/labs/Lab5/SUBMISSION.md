@@ -5,7 +5,7 @@ Project: **ServiYa** — services marketplace
 Selected pattern: **Load Balancer**
 Component under test: `notifications-service` (real project component)
 Branch: `lab05-06-submission`
-Pull request: `https://github.com/Juanjo3465/ServiYa/pull/PENDING`
+Pull request: `https://github.com/Juanjo3465/ServiYa/pull/60`
 
 ## Team
 
@@ -97,4 +97,4 @@ The open pull request contains:
 - [x] `.jmx` test plan (`tests/performance/lb-flow.jmx`)
 - [x] appropriate evidence (`.jtl` files, charts, filled results and raw logs)
 
-**Complete PR URL:** `https://github.com/Juanjo3465/ServiYa/pull/PENDING`
+**Complete PR URL:** `https://github.com/Juanjo3465/ServiYa/pull/60`

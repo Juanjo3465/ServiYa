@@ -5,7 +5,7 @@ Project: **ServiYa** — services marketplace
 Part A: **Kubernetes Cluster Pattern** (self-healing + scaling)
 Part B: **Passive Redundancy / Warm Spare** on the API gateway
 Branch: `lab05-06-submission`
-Pull request: `https://github.com/Juanjo3465/ServiYa/pull/PENDING`
+Pull request: `https://github.com/Juanjo3465/ServiYa/pull/60`
 
 ## Team
 
@@ -89,4 +89,4 @@ The open pull request contains:
 - [x] appropriate evidence (three filled evidence files and timestamped raw logs)
 - [x] Lab 05 `.jmx` test plan in the same PR
 
-**Complete PR URL:** `https://github.com/Juanjo3465/ServiYa/pull/PENDING`
+**Complete PR URL:** `https://github.com/Juanjo3465/ServiYa/pull/60`
