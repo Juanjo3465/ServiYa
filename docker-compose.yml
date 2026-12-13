@@ -236,7 +236,8 @@ services:
       MYSQL_USER: ${CHAT_DB_USER:-chat}
       MYSQL_PASSWORD: ${CHAT_DB_PASSWORD}
     ports:
-      - "3309:3306"
+      # Puerto host configurable (evita choques con otros MySQL locales); por defecto 3309.
+      - "${CHAT_MYSQL_PORT:-3309}:3306"
     volumes:
       # El esquema lo crea Flyway al arrancar el servicio (backend/chat-service/src/main/resources/db/migration).
       - chat_mysql_data:/var/lib/mysql
