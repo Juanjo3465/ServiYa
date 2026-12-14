@@ -28,6 +28,8 @@
 	</scm>
 	<properties>
 		<java.version>21</java.version>
+		<!-- M5: AWS SDK v2 (cliente S3, compatible MinIO) para el adaptador de almacenamiento externo. -->
+		<aws-sdk.version>2.31.6</aws-sdk.version>
 		<!-- Spring Cloud Contract (T6.18, contract tests M24). SCC 4.3.0 ↔ Boot 3.5.5 (misma release train
 		     que el gateway, 2025.0.0). IMPORTANTE: se importa SOLO el BOM de Contract
 		     (spring-cloud-contract-dependencies), NO el spring-cloud-dependencies completo. Este último
@@ -43,6 +45,13 @@
 				<groupId>org.springframework.cloud</groupId>
 				<artifactId>spring-cloud-contract-dependencies</artifactId>
 				<version>${spring-cloud-contract.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>${aws-sdk.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
@@ -62,6 +71,11 @@
 		<dependency>
 			<groupId>org.flywaydb</groupId>
 			<artifactId>flyway-mysql</artifactId>
+		</dependency>
+		<!-- M5: cliente S3 (compatible MinIO) para el adaptador de almacenamiento externo. Versión del BOM. -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

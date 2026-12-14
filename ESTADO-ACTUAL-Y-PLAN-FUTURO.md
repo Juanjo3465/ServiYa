@@ -334,8 +334,8 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
   `AddressService`, `*TagCatalogService`, `RescheduleProposalService` "reads placeholder");
   CLAUDE.md afirma `@PreAuthorize` y `0L` que no existen, y Flyway que no está.
 - **[BAJO] Código muerto**: `FeedbackFlow`, `FeedbackFlowPort` (y revisar `FeedbackParts`).
-- **[BAJO] Almacenamiento en disco local** de fotos (profiles + services) → estado no compartible.
-  *(Mitigado parcial M5, 2026-12-14: tras puerto `FileStoragePort`; falta adaptador S3 + provisión MinIO.)*
+- ~~**[BAJO] Almacenamiento en disco local** de fotos (profiles + services) → estado no compartible.~~
+  **RESUELTO (M5, 2026-12-14):** `FileStoragePort` + adaptador S3/MinIO (opt-in `STORAGE_TYPE=s3`), smoke en vivo verde.
 - **[BAJO] Limpieza**: imports duplicados/muertos (`MarketplaceService`, `ServiceController`,
   `AddressService`), logging de depuración (`OffererAvailabilityService`), `@Valid` comentado,
   excepciones `IllegalArgumentException` donde corresponde 422/404.
@@ -539,16 +539,20 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   escalar a >1 instancia. Resuelve B9.
 - **M5 — ⚙️ Almacenamiento de objetos externo** (S3/MinIO) detrás de un puerto `FileStoragePort`,
   en vez de disco local. Prerrequisito para réplicas/contenedores efímeros.
-  **PARCIAL (2026-12-14):** introducido el puerto `shared/storage/application/FileStoragePort` + adaptador
-  `LocalDiskFileStorageAdapter` (activo por defecto, `app.storage.type=local`, mismo comportamiento y URLs
-  `/uploads/...`); `UserProfilePhotoStorageService` y `ServicePhotoStorageService` ya **no** tocan el disco
-  directamente — delegan en el puerto, conservando validación + convención de clave
-  (`profiles|services/<id>/<uuid>.<ext>`). Verificado: `LocalDiskFileStorageAdapterTest` (store/delete +
-  rechazo de path-traversal), `ServicePhotoStorageServiceTest` (8, ahora integración vía puerto), context-load
-  y ArchUnit en verde. **Falta para cerrar:** adaptador `S3FileStorageAdapter` (AWS SDK v2, tras
-  `app.storage.type=s3`) + aprovisionar bucket/usuario del MONOLITO en MinIO (hoy MinIO del compose es solo
-  del chat) + smoke en vivo. El acoplamiento duro a disco (la deuda real) ya está roto; el storage es
-  intercambiable por config.
+  **✅ RESUELTO (2026-12-14).** Puerto `shared/storage/application/FileStoragePort` con dos adaptadores
+  seleccionados por `app.storage.type` (`@ConditionalOnProperty`): `LocalDiskFileStorageAdapter` (default
+  `local`, mismo comportamiento y URLs `/uploads/...`, + guard de path-traversal) y `S3FileStorageAdapter`
+  (`s3`, AWS SDK v2 `software.amazon.awssdk:s3` v2.31.6, endpoint-override + path-style → compatible MinIO;
+  devuelve `<public-url>/<key>`). `UserProfilePhotoStorageService` y `ServicePhotoStorageService` ya **no**
+  tocan el disco — delegan en el puerto, conservando validación + convención de clave
+  (`profiles|services/<id>/<uuid>.<ext>`). Config `app.storage.*` parametrizada (`STORAGE_TYPE`, `S3_*`),
+  default `local` → runtime intacto. `docker-compose.yml`: env S3 opt-in en `backend` + `minio-init`
+  aprovisiona bucket `serviya-uploads` + usuario `serviya` (política rw) cuando se define
+  `MINIO_SERVIYA_ACCESS_KEY`. Verificado: `LocalDiskFileStorageAdapterTest` (3), `ServicePhotoStorageServiceTest`
+  (8, integración vía puerto), context-load + ArchUnit verdes, y **smoke en vivo** `S3FileStorageAdapterIT`
+  (gated por `-Dstorage.s3.it=true`) contra MinIO real: store → head/get (contenido+tamaño) → delete, **verde**.
+  Estado compartible entre réplicas/contenedores efímeros. (Quedó fuera de scope servir las URLs S3 tras CDN;
+  hoy `public-url`=endpoint/bucket.)
 - **M6 — Gestión de secretos sin defaults**: fail-fast si falta `JWT_SECRET`/`ENCRYPTION_KEY` en
   prod; perfiles Spring (`dev`/`prod`) que separen config de desarrollo (stacktraces, DEBUG, CORS).
   - **Higiene de secretos — HECHO (2026-12-14):** (1) `.env.example` completo y con **solo placeholders**

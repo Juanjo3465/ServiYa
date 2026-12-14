@@ -70,6 +70,20 @@ server:
 app:
   upload:
     dir: ${UPLOAD_DIR:uploads}
+  # M5: backend de almacenamiento de archivos (fotos). 'local' (default) escribe en disco (${app.upload.dir}
+  # servido en /uploads/...); 's3' sube a S3/MinIO (estado compartible entre réplicas). Se cablea un único
+  # adaptador según STORAGE_TYPE (LocalDiskFileStorageAdapter o S3FileStorageAdapter).
+  storage:
+    type: ${STORAGE_TYPE:local}
+    s3:
+      endpoint: ${S3_ENDPOINT:}
+      region: ${S3_REGION:us-east-1}
+      bucket: ${S3_BUCKET:}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
+      # URL pública base para los enlaces devueltos; vacío => <endpoint>/<bucket>.
+      public-url: ${S3_PUBLIC_URL:}
+      path-style: ${S3_PATH_STYLE:true}
   # Redis (contrato §3.3 de documents/redis/). Dos nodos por propósito (ADR-001). Vía B: solo 'coord'
   # se cablea como bean (RedisCoordConfig); 'cache' queda como contrato para la Fase 6.
   redis:
