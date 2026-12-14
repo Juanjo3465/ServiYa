@@ -527,9 +527,15 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     dev fuertes `infra/gen-dev-secrets.sh` (24 claves `openssl rand -hex 32` + par JWT EC P-256), que
     satisface el guard B6 (≥32 chars, sin `dev-`/`change-me`/`default`/`example`). *Nota:* `ENCRYPTION_KEY`,
     `JWT_SECRET` y `NOTIFICATIONS_*_KEY` son **passphrases** (la app deriva la clave AES-256 por SHA-256),
-    no claves base64 — por eso un string aleatorio fuerte basta. *Deuda menor:* el `.env` de dev tiene
-    `JWT_EXPIRATION_MS` (obsoleto) en vez de `JWT_ACCESS_TTL`; y el password admin de redis sigue en el
-    placeholder `change-me` en dev (interno, aceptable; regenerar con el script si se quiere endurecer).
+    no claves base64 — por eso un string aleatorio fuerte basta.
+  - **Follow-ups cerrados (2026-12-14):** (1) se eliminó del `.env` la var muerta `JWT_EXPIRATION_MS`
+    (la app lee `JWT_ACCESS_TTL`, default 15m — la obsoleta se ignoraba); (2) se **rotaron todas las
+    contraseñas de redis-coord** (antes placeholders `change-me`) a valores fuertes, se re-renderizó el
+    ACL y se recrearon redis-coord + los 4 servicios — validado: los 6 usuarios ACL autentican y los 4
+    targets de Prometheus siguen `up`. **Gotcha documentado y corregido en el gen script:**
+    `REDIS_COORD_PASSWORD` (con el que conecta el backend) DEBE ser idéntica a
+    `REDIS_SVC_SERVIYA_COORD_PASSWORD` (hash del usuario `svc-serviya-coord` en el ACL); (3) el 3.º
+    (mensajes de chat = 0) NO es cleanup: es el síntoma de **CHAT-1** (ver arriba), queda como deuda.
   - **Gestor de secretos de PROD (D-14 / Fase 7) — PENDIENTE (plan):** `.env` plano vale solo para dev
     local. Para prod, externalizar a un gestor y **no** montar secretos como variables de entorno planas.
     Opción recomendada por coste/encaje: **(a) Docker/Swarm/K8s secrets** (archivos en `/run/secrets`,
@@ -1218,6 +1224,11 @@ de él; una opción pragmática es que sea el primer "núcleo" detrás del gatew
 >   `requests` (`service_request.created`, `status_changed` en cada transición) y de `users`
 >   (`registered/updated/suspended/reactivated/deleted`), con `*_id` `BIGINT`, reutilizando el outbox
 >   (M3). Hoy esos eventos **no salen del proceso** (son eventos Spring in-process). + backfill inicial.
+>   **Confirmado empíricamente (2026-12-14, observabilidad):** el monolito solo publica a
+>   `serviya.notifications`, NO a `serviya.requests`/`serviya.users`; por eso la métrica del chat
+>   `chat_outbox_events_published_total{routing_key="chat.message.sent"}` queda en **0** (sin eventos
+>   del bus no se crea ninguna conversación, así que no hay mensajes). No es bug de observabilidad: es
+>   el síntoma de CHAT-1. La métrica se poblará sola cuando exista el publisher monolito→bus.
 > - **CHAT-2 [DEUDA]:** establecer un **sobre de eventos estándar** para todo ServiYa (hoy solo existe
 >   `notification.requested.v1`, con formato propio y cifrado). Encaja con el *schema registry* de §7.5.
 > - **CHAT-3 [frontend]:** cliente WebSocket (reconexión/backoff/sync/estados); no hay base hoy.

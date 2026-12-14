@@ -41,9 +41,14 @@ done
 echo
 
 echo "# Redis (redis-coord): tras cambiarlos, re-renderiza el ACL con infra/redis/acl/render-acl.sh"
-for k in REDIS_COORD_PASSWORD REDIS_ADMIN_PASSWORD REDIS_HEALTHCHECK_PASSWORD REDIS_MONITOR_PASSWORD \
-         REDIS_SVC_SERVIYA_COORD_PASSWORD REDIS_SVC_NOTIFICATIONS_COORD_PASSWORD \
-         REDIS_SVC_GATEWAY_COORD_PASSWORD REDIS_CHAT_PASSWORD; do
+# ACOPLE OBLIGATORIO: el backend/monolito conecta como usuario ACL svc-serviya-coord usando la env
+# REDIS_COORD_PASSWORD (docker-compose.yml), pero el hash de ese usuario en el ACL se deriva de
+# REDIS_SVC_SERVIYA_COORD_PASSWORD. Ambas DEBEN ser idénticas o el backend no autentica contra redis.
+SVC_SERVIYA="$(gen)"
+echo "REDIS_SVC_SERVIYA_COORD_PASSWORD=$SVC_SERVIYA"
+echo "REDIS_COORD_PASSWORD=$SVC_SERVIYA"
+for k in REDIS_ADMIN_PASSWORD REDIS_HEALTHCHECK_PASSWORD REDIS_MONITOR_PASSWORD \
+         REDIS_SVC_NOTIFICATIONS_COORD_PASSWORD REDIS_SVC_GATEWAY_COORD_PASSWORD REDIS_CHAT_PASSWORD; do
   echo "$k=$(gen)"
 done
 echo
