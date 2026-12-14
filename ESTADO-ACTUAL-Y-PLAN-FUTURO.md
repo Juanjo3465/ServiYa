@@ -335,6 +335,7 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
   CLAUDE.md afirma `@PreAuthorize` y `0L` que no existen, y Flyway que no está.
 - **[BAJO] Código muerto**: `FeedbackFlow`, `FeedbackFlowPort` (y revisar `FeedbackParts`).
 - **[BAJO] Almacenamiento en disco local** de fotos (profiles + services) → estado no compartible.
+  *(Mitigado parcial M5, 2026-12-14: tras puerto `FileStoragePort`; falta adaptador S3 + provisión MinIO.)*
 - **[BAJO] Limpieza**: imports duplicados/muertos (`MarketplaceService`, `ServiceController`,
   `AddressService`), logging de depuración (`OffererAvailabilityService`), `@Valid` comentado,
   excepciones `IllegalArgumentException` donde corresponde 422/404.
@@ -538,6 +539,16 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   escalar a >1 instancia. Resuelve B9.
 - **M5 — ⚙️ Almacenamiento de objetos externo** (S3/MinIO) detrás de un puerto `FileStoragePort`,
   en vez de disco local. Prerrequisito para réplicas/contenedores efímeros.
+  **PARCIAL (2026-12-14):** introducido el puerto `shared/storage/application/FileStoragePort` + adaptador
+  `LocalDiskFileStorageAdapter` (activo por defecto, `app.storage.type=local`, mismo comportamiento y URLs
+  `/uploads/...`); `UserProfilePhotoStorageService` y `ServicePhotoStorageService` ya **no** tocan el disco
+  directamente — delegan en el puerto, conservando validación + convención de clave
+  (`profiles|services/<id>/<uuid>.<ext>`). Verificado: `LocalDiskFileStorageAdapterTest` (store/delete +
+  rechazo de path-traversal), `ServicePhotoStorageServiceTest` (8, ahora integración vía puerto), context-load
+  y ArchUnit en verde. **Falta para cerrar:** adaptador `S3FileStorageAdapter` (AWS SDK v2, tras
+  `app.storage.type=s3`) + aprovisionar bucket/usuario del MONOLITO en MinIO (hoy MinIO del compose es solo
+  del chat) + smoke en vivo. El acoplamiento duro a disco (la deuda real) ya está roto; el storage es
+  intercambiable por config.
 - **M6 — Gestión de secretos sin defaults**: fail-fast si falta `JWT_SECRET`/`ENCRYPTION_KEY` en
   prod; perfiles Spring (`dev`/`prod`) que separen config de desarrollo (stacktraces, DEBUG, CORS).
   - **Higiene de secretos — HECHO (2026-12-14):** (1) `.env.example` completo y con **solo placeholders**

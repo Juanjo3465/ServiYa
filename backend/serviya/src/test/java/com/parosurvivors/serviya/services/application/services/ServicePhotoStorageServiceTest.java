@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.services.application.services;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.parosurvivors.serviya.shared.storage.infrastructure.LocalDiskFileStorageAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,7 +23,9 @@ class ServicePhotoStorageServiceTest {
     Path tempDir;
 
     private ServicePhotoStorageService createService() {
-        return new ServicePhotoStorageService(tempDir.toString());
+        // Integración real a través del puerto: el adaptador de disco local escribe bajo tempDir y
+        // devuelve URLs /uploads/... — las aserciones de disco y URL siguen siendo válidas.
+        return new ServicePhotoStorageService(new LocalDiskFileStorageAdapter(tempDir.toString()));
     }
 
     private MultipartFile validImage(String filename) {
