@@ -1,0 +1,144 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{xcolor}
+\usepackage{titlesec}
+
+\renewcommand{\arraystretch}{1.3}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\setlist{itemsep=1pt,topsep=2pt}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\begin{document}
+\let\oldus\_
+\renewcommand{\_}{\oldus\allowbreak}
+\emergencystretch=3em
+
+\begin{center}
+{\Large\bfseries Workshop 3 -- Reliability Quality Scenarios}\\[4pt]
+Software Architecture, 2026-II
+\end{center}
+
+\setcounter{section}{4}
+\section{Team information}
+
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{4.2cm}|L|}
+\hline
+\textbf{Required information} & \textbf{Team response} \\ \hline
+Team name & Paro Survivors \\ \hline
+Full names of all members &
+Juan José Sánchez Mora\newline
+Cristian David Arcia Quintero\newline
+Ana Sofía Rodríguez Neira\newline
+Fabián Andrés Rozo Rodríguez \\ \hline
+Project name & ServiYa (marketplace where clients book home services from offerers) \\ \hline
+Relevant components and reliability concerns &
+Frontend (React + nginx), API gateway (active + warm spare from Lab 6), Spring Boot monolith \code{serviya} with its MySQL database, \code{notifications-service} and \code{chat-service} (each with its own MySQL), and RabbitMQ between them. Producers write events to a transactional outbox; consumers are idempotent and have a DLQ. Everything runs on Kubernetes (minikube) since Lab 5.
+
+Main concerns: (1) the monolith database \code{serviya-mysql} is a single pod on a ReadWriteOnce volume, so if its node or disk fails there is no way to create or accept bookings. (2) A notifications worker can crash while it holds messages it has not acknowledged yet; those notifications must not be lost or shown twice. \\ \hline
+\end{tabularx}
+
+We picked these two cases because they fail in different ways: in the first one we lose the component that \emph{is} the state (the system of record), in the second we lose a stateless worker and only the work in progress is at risk. They also lead to different patterns (passive vs. active redundancy). We did not reuse the gateway warm spare because we already implemented and measured it in Lab 6.
+
+% ------------------------------------------------------------------
+\newpage
+\section{Reliability scenario 1 -- team worksheet}
+\textit{Failure of the primary database while clients are booking services.}
+
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3.2cm}|L|}
+\hline
+\textbf{Element} & \textbf{Our project-specific answer} \\ \hline
+Source & Host failure: the node or the disk that holds the primary MySQL of the monolith stops working. \\ \hline
+Stimulus & The \code{serviya-mysql} primary becomes unreachable (connections refused or reset, \code{mysqladmin ping} fails) while users are creating and accepting service requests. \\ \hline
+Artifact & \code{serviya-mysql}, which stores users, services, \code{service\_requests}, reschedule proposals, feedback and the \code{domain\_event\_outbox} table; and the HikariCP connection pool of the \code{serviya} monolith. \\ \hline
+Environment & Normal operation with a test load of about 20 booking writes/s (\code{POST /api/v1/service-requests} and \code{/accept}) and 100 catalogue reads/s. A semi-synchronous replica is running and caught up (lag under 1 s). The service that must recover is booking (create/accept requests); login with an existing session and the notifications inbox are not affected because they do not use this database. \\ \hline
+Response & A failover controller (MySQL Operator or orchestrator) pings the primary every 2 s and declares it dead after 3 failed pings. It fences the old primary (deletes the pod / sets it \code{super\_read\_only}) so we never have two writers, promotes the replica and moves the \code{role=primary} label, so the \code{mysql-serviya} Service now points to it. Meanwhile the monolith readiness group (\code{readinessState,db}) goes DOWN and Kubernetes removes the pod from the Service; requests that do arrive get a 503 with \code{Retry-After} and their transaction is rolled back, so no booking is half written. After promotion Hikari reconnects through the same DNS name and the outbox relay publishes any pending events. \\ \hline
+Response measure &
+First successful \code{POST /api/v1/service-requests} at most 60 s after the primary dies (about 6 s detection, 30 s promotion, 20 s reconnection).\newline
+0 bookings lost that had already received HTTP 201 (RPO = 0).\newline
+At most 1\,200 writes rejected with 503 during the outage and 0 responses with 500.\newline
+0 outbox events lost (duplicates are allowed, consumers ignore them).\newline
+At least 99.5\,\% of booking writes successful over a 30-minute window that includes the failover. \\ \hline
+\end{tabularx}
+
+\textbf{Proposed tactic:} Redundant spare, together with fault detection (ping/heartbeat), removal from service of the failed primary (fencing) and state resynchronization through replication.
+
+\textbf{Proposed architectural pattern:} Passive Redundancy / Warm Spare. MySQL primary plus one semi-synchronous replica in a StatefulSet; only the pod labelled \code{role=primary} receives writes.
+
+\textbf{Justification (include readiness/state trade-offs):}
+
+Kubernetes self-healing (Lab 6 Part A) is not enough here. The pod uses a ReadWriteOnce volume, so if the node or disk is lost a new pod cannot get the data back and we would have to restore a backup, which takes minutes or hours and loses everything after the last dump. A cold spare has the same problem.
+
+We prefer a warm spare over an active-active cluster (Group Replication multi-primary) because two writers could accept the same time slot for two different requests and we would need conflict handling that the monolith does not have. With one writer the current transactions and locks keep working unchanged.
+
+The spare is running and keeps applying the binlog, so it is ready to take writes after a role change; it does not need to copy data. Semi-synchronous replication (\code{AFTER\_SYNC}) only returns the commit when the replica has the transaction, which gives RPO = 0 at the cost of roughly 1--3 ms per write. If the replica is down for longer than \code{rpl\_semi\_sync\_source\_timeout} (1 s) MySQL falls back to asynchronous mode; in that window RPO is not 0, so it needs an alert. The spare can also serve read-only catalogue queries, but it does not take writes.
+
+Note: the 503 mapping for database connection errors is part of this proposal; today the monolith would return a 500.
+
+\textbf{Fault-injection or observation plan and required evidence:}
+
+\begin{enumerate}
+\item Run only in the minikube namespace \code{serviya} with seed data. Before starting, check \code{SHOW REPLICA STATUS} (\code{Seconds\_Behind\_Source = 0}) and \code{Rpl\_semi\_sync\_source\_status = ON}.
+\item Start a JMeter plan for 10 minutes: create and accept requests at 20 req/s and read the catalogue at 100 req/s. Save every response (timestamp, request id, HTTP status) to a CSV.
+\item At minute 3 run \code{kubectl delete pod mysql-serviya-0 --grace-period=0 --force}. In a second run, drain the node to simulate a host loss.
+\item Collect: controller logs (detection and promotion times), \code{kubectl get pods -L role -w}, the Service EndpointSlice, Prometheus \code{hikaricp\_connections\_active} and \code{http\_server\_requests\_seconds\_count} by status, the JMeter CSV and backend logs by correlation id.
+\item The test passes if: (a) the time between the kill and the first 201 is at most 60 s; (b) every request with 201 in the CSV exists in the new primary; (c) there are no 500 responses and no request left in an inconsistent state; (d) two minutes after recovery \code{domain\_event\_outbox} has no unpublished rows and the notifications DLQ is still empty; (e) write success is at least 99.5\,\% over 30 minutes.
+\end{enumerate}
+Failback (adding the old node back as a replica) is done by hand.
+
+% ------------------------------------------------------------------
+\newpage
+\section{Reliability scenario 2 -- team worksheet}
+\textit{A notifications worker crashes while it is consuming events.}
+
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{3.2cm}|L|}
+\hline
+\textbf{Element} & \textbf{Our project-specific answer} \\ \hline
+Source & Software fault: the JVM of the worker dies unexpectedly (OutOfMemoryError / OOMKilled by the kubelet). \\ \hline
+Stimulus & One \code{notifications-service} pod terminates while it has up to 10 unacknowledged messages (prefetch = 10) from the queue \code{notifications-service.notification-requested}, in the middle of saving an inbox row. \\ \hline
+Artifact & The \code{notifications-service} consumer (\code{NotificationRequestedListener}), its queue and DLQ in RabbitMQ, and the \code{notifications} and \code{notification\_deliveries} tables in \code{notifications-mysql}. \\ \hline
+Environment & Peak load: about 50 \code{notification.requested.v1} events/s coming from the monolith and chat outboxes (booking confirmations and chat messages). Two worker pods consume from the same durable queue. RabbitMQ and both databases are healthy. The services that must keep working are event processing and the inbox (\code{GET /api/v1/notifications}). \\ \hline
+Response & RabbitMQ sees the AMQP connection close (or misses heartbeats if the process hangs) and puts the unacknowledged messages back in the queue. The other pod is already consuming the same queue, so it takes them right away; there is no promotion step. The Service stops sending inbox requests to the dead pod. Messages whose inbox row was already committed fail the \code{UNIQUE(source\_event\_id)} check and are acknowledged without doing anything; the rest are processed normally. The ReplicaSet creates a new pod (about 30 s in Lab 6) and we are back to two consumers. Interrupted e-mail deliveries stay as pending/failed and \code{NotificationRetryScheduler} sends them later. \\ \hline
+Response measure &
+The surviving pod processes the first redelivered message at most 5 s after the crash (at most 12 s if the process hangs and detection depends on the heartbeat).\newline
+0 lost events that the broker had confirmed to the producer.\newline
+At most 10 messages redelivered and 0 duplicated inbox rows.\newline
+p95 time from event to inbox row at most 10 s during the 2 minutes after the crash (normally around 1 s); queue depth back to normal in at most 60 s.\newline
+At least 99.9\,\% of \code{GET /api/v1/notifications} calls return 200 over a 10-minute window.\newline
+0 messages sent to the DLQ because of the crash. \\ \hline
+\end{tabularx}
+
+\textbf{Proposed tactic:} Active redundancy, with fault detection by the broker (connection close / heartbeat) and recovery by redelivery plus idempotent processing.
+
+\textbf{Proposed architectural pattern:} Active Redundancy / Hot Spare, implemented as a Kubernetes cluster of 2 replicas (competing consumers) on the same durable RabbitMQ queue with acknowledgements after processing.
+
+\textbf{Justification (include readiness/state trade-offs):}
+
+Notifications are visible to the user and an offerer needs to see a new booking quickly, so we want recovery in seconds. With both replicas consuming all the time, the spare is already connected and warmed up; recovery is just the broker redelivering, and there is no controller that can also fail.
+
+This works because the worker keeps no state of its own. The pending messages live in the broker and the results in MySQL, so the only thing at risk is the work in progress, and that is limited by the prefetch. That is the main difference with scenario 1, where the failed component is the data itself.
+
+The costs: we pay for two pods even when one would handle the normal load. Delivery is at-least-once, so after a crash we will get duplicates; idempotency by \code{source\_event\_id} (already implemented) is a requirement for this pattern, and the e-mail sender must check the delivery status before sending again. A bigger prefetch gives more throughput but more messages to redeliver after a crash; we keep 10. Order between pods is not guaranteed, which is fine because each notification is independent.
+
+\textbf{Fault-injection or observation plan and required evidence:}
+
+\begin{enumerate}
+\item Run in minikube with \code{notifications-service} at 2 replicas, the current listener config (\code{prefetch: 10}, ack after the listener returns) and \code{EMAIL\_ENABLED=false} so no real e-mails are sent. Set \code{spring.rabbitmq.requested-heartbeat=10s} for the second run.
+\item Publish 6\,000 \code{notification.requested.v1} messages at 50 msg/s with a small script, each with a unique \code{eventId} and a \code{sentAt} timestamp. At the same time call \code{GET /api/v1/notifications} every 200 ms.
+\item At second 30 run \code{kubectl delete pod <one-notifications-pod> --grace-period=0 --force}. In a second run freeze the process with \code{kubectl exec <pod> -- kill -STOP 1} to test detection by heartbeat.
+\item Collect every second \code{rabbitmqctl list\_queues name messages\_ready messages\_unacknowledged consumers}, the redeliver rate from the management API, the worker logs (``duplicate ignored'' lines), \code{kubectl get pods -w}, the DLQ depth, and at the end \code{SELECT COUNT(*), COUNT(DISTINCT source\_event\_id) FROM notifications}.
+\item What we expect to see: consumers go from 2 to 1, unacknowledged messages move to ready (at most 10), the redeliver counter goes up, the other pod keeps processing, and about 30 s later a new pod is Ready and there are 2 consumers again.
+\item The test passes if: (a) \code{COUNT(DISTINCT source\_event\_id)} is 6\,000 and equals \code{COUNT(*)}; (b) at most 10 messages were redelivered; (c) the first message after the kill is processed within 5 s (12 s in the freeze run); (d) p95 of \code{created\_at - sentAt} is at most 10 s in the 2 minutes after the crash; (e) the inbox probe has at least 99.9\,\% HTTP 200; (f) the DLQ did not grow.
+\end{enumerate}
+
+All the numbers in both scenarios are design targets, not measured results. Most of what scenario 2 needs already exists in the project (two replicas, idempotent consumer, DLQ, retry scheduler); scenario 1 needs a MySQL replica and a failover controller, and we could refine it later for Laboratory 6.
+
+\end{document}
