@@ -18,7 +18,9 @@ import org.springframework.boot.test.context.SpringBootTest;
         "spring.datasource.username=sa",
         "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=none",
-        "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect"
+        "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
+        // Flyway (default ON desde M25) no corre sobre H2: el esquema de test lo da el schema.sql/entidades.
+        "spring.flyway.enabled=false"
 })
 class ServiyaApplicationTests {
 

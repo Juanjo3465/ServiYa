@@ -36,7 +36,9 @@ import org.springframework.test.web.servlet.ResultMatcher;
         "spring.datasource.username=sa",
         "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=none",
-        "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect"
+        "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
+        // Flyway (default ON desde M25) no corre sobre H2.
+        "spring.flyway.enabled=false"
 })
 @AutoConfigureMockMvc
 class SecurityAuthorizationTest {

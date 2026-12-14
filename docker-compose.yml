@@ -100,6 +100,9 @@ services:
       S3_SECRET_KEY: ${MINIO_SERVIYA_SECRET_KEY:-}
       S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
       S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
+      # M25 (cutover): Flyway gobierna el esquema (default). En DEV añadimos la location de seeds para que un
+      # volumen limpio se siembre (V2). En prod NO se incluye db/seed. ddl-auto queda en validate (default).
+      FLYWAY_LOCATIONS: ${FLYWAY_LOCATIONS:-classpath:db/migration,classpath:db/seed}
     depends_on:
       mysql:
         condition: service_healthy
@@ -119,7 +122,9 @@ services:
       - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./mysql:/docker-entrypoint-initdb.d
+      # M25 (cutover): el esquema y los seeds ya NO se montan en initdb — los gobierna Flyway desde el
+      # backend (V1 esquema + V2 seeds dev vía FLYWAY_LOCATIONS). MYSQL_DATABASE crea la BD vacía y Flyway
+      # la puebla al arrancar. Los SQL históricos siguen en ./mysql/ como referencia (no se ejecutan).
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       timeout: 5s

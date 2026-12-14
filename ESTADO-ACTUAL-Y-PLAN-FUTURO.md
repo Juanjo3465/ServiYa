@@ -525,9 +525,17 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   hasta usarse). Cubierto por `SecurityAuthorizationTest` (@SpringBootTest+MockMvc+spring-security-test):
   anónimo→401 en protegidos (incl. `GET /service-requests/{id}`, que antes caía en permitAll), público
   alcanzable, y con JWT el gate pasa. En esta rama (`api-gateway`) el gate de ROL vive en el gateway (decisión
-  #8), así que `@PreAuthorize` de rol en el monolito no aplica. **PENDIENTE de M1:** sustituir los chequeos
-  de propiedad dispersos (`requireOwnership`/`requireParticipant`, parches por endpoint de B1–B4/B14) por un
-  **`OwnershipChecker` uniforme** (componente o `@PreAuthorize` con SpEL) para que no sean endpoint-a-endpoint.
+  #8), así que `@PreAuthorize` de rol en el monolito no aplica. **RESTO DE M1 (`OwnershipChecker` uniforme) —
+  POCO RECOMENDABLE / NO HACER por ahora (decisión 2026-12-14):** los chequeos de propiedad/participación **ya
+  existen y funcionan** (`requireOwnership`/`requireParticipant`/`isParticipant` + comparaciones inline con
+  `ForbiddenException` en requests/feedback/profiles/reports); los IDOR de B1–B4/B14 están cerrados y el default
+  ya es `authenticated()` → **no hay hueco de seguridad que justifique el refactor**. Además, la parte difícil
+  (cargar el agregado y conocer su campo *dueño*) **debe quedarse en cada servicio**: centralizarla en `shared`
+  rompería el layering hexagonal; lo único centralizable sin violar capas es la comparación numérica, que es lo
+  trivial. Riesgo = churn en ~8–10 servicios sensibles por valor marginal bajo. **Si algún día se hace**, que
+  sea la forma mínima: extraer `requireOwner`/`requireParticipant` a un util pequeño en `shared/security` con
+  tests y reemplazar las copias idénticas — **sin** mover la carga del recurso. Prioridad: baja; mejor invertir
+  en capacidades nuevas.
 - **M2 — Bloqueo optimista (`@Version`) + contadores atómicos.** `@Version` en todas las entidades;
   para métricas, `UPDATE … SET x = x + ?` atómico (o reproyección) en vez de read-modify-write.
   Resuelve B7, B8, B10.
@@ -600,13 +608,19 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   `SchemaValidationIT` (`@DataJpaTest` + `ddl-auto=validate`, gated `-Dschema.validate.it=true`) apuntado a un
   schema desechable **construido por V1** cargó el contexto en verde → **todas las entidades pasan `validate`
   contra el esquema que produce la baseline**. Es la garantía de volumen limpio (fresh volume + Flyway V1 +
-  validate arranca sin tocar nada). Activación probada: `FLYWAY_ENABLED=true DDL_AUTO=validate`. Con esto
-  **B10** (columnas `version` fuera del SQL base) queda capturado en V1.
-  **Único pendiente = cutover ops (no es gap de código):** hacer Flyway el default y retirar el DDL del initdb
-  (`01_create_database.sql` → solo-seeds o `V2__seed` dev), para eliminar el doble mecanismo. Requiere ventana
-  de **volumen limpio** y, si se flipea `flyway.enabled=true` por defecto, desactivar Flyway en los bloques
-  `@SpringBootTest` sobre H2. Se dejó env-driven (default off) a propósito para no cambiar el bootstrap de dev
-  sin esa ventana.
+  validate arranca sin tocar nada). Con esto **B10** (columnas `version` fuera del SQL base) queda capturado en V1.
+  **✅ CUTOVER HECHO (2026-12-14):** Flyway es ahora el **default** (`flyway.enabled=${FLYWAY_ENABLED:true}`,
+  `ddl-auto=${DDL_AUTO:validate}`); el esquema lo crea V1 (location `db/migration`) y los **seeds de dev**
+  pasaron a `V2__dev_seed.sql` (location `db/seed`, concatenación de `mysql/02..10`), aplicados solo si
+  `FLYWAY_LOCATIONS` incluye `classpath:db/seed` (el `docker-compose.yml` lo hace; prod NO). `docker-compose.yml`:
+  **se retiró el mount `./mysql:/docker-entrypoint-initdb.d`** → el doble mecanismo (initdb + `ddl-auto:update`)
+  queda eliminado; MySQL crea la BD vacía y Flyway la gobierna. Los 2 `@SpringBootTest` sobre H2 llevan
+  `spring.flyway.enabled=false`. Verificado: suite H2 verde con los defaults flipeados (28 tests), y la cadena
+  **V1+V2 en MySQL 8.4 real** sobre schema desechable vacío → 36 tablas + seeds (users=20, services=25,
+  requests=11). **CAVEAT operativo:** migrar un **volumen YA sembrado** choca (Flyway intentaría re-aplicar V2);
+  el cutover asume **volumen limpio** → hacer el reseed habitual una vez (`docker compose down` + borrar el
+  volumen `mysql_data` + `up`), ver [[dev-prod-ops-gotchas]]. Falta solo un `docker compose up --build` real
+  desde cero como confirmación de humo (la cadena Flyway equivalente ya está verde).
 - **M24 — ⚙️ Estrategia de pruebas (red de seguridad de la migración).** Prerrequisito real del
   estrangulamiento: sin tests que fijen el comportamiento, refactorizar fronteras y partir servicios es
   a ciegas. Incluye: **(a)** tests de **integración con Testcontainers** (MySQL real) por módulo/flujo;
