@@ -38,9 +38,11 @@
   fuerte entre módulos**: llamadas síncronas, a veces a **puertos de persistencia ajenos**, y
   **transacciones que cruzan módulos**. Clúster duro `profiles↔services↔{metrics,feedback}`. Ese
   acoplamiento es el eje (y el principal obstáculo) del plan de microservicios.
-- **Riesgo #1 — autorización**: el modelo es solo URL-matchers con `anyRequest().permitAll()` por
-  defecto y **cero `@PreAuthorize`**. Hay **IDOR explotables, varios sin autenticar**, en escrituras de
-  `services`, `addresses` y `categories` (§3.1/§4). Es el hallazgo más grave.
+- **Riesgo #1 — autorización** (ACTUALIZADO 2026-12-14): los IDOR de escritura de `services`/`addresses`/
+  `categories` se **cerraron** (B1–B4/B14, parches por endpoint) y el default de `SecurityConfig` pasó de
+  `anyRequest().permitAll()` a **`anyRequest().authenticated()`** con allow-list pública explícita + 
+  `@EnableMethodSecurity` (M1, parcial; ver §6). Queda pendiente la **centralización** de la verificación de
+  propiedad (OwnershipChecker) para no depender de parches por endpoint — resto de M1.
 - **Riesgo #2 — concurrencia** (ACTUALIZADO 2026-11-22): el diagnóstico original (sin `@Version`;
   lost-update en métricas; propuestas duplicables; `@Scheduled` sin lock) fue **resuelto** por los fixes
   `fix/B7/B8/B9/B10` (mergeados en `main` **y** `api-gateway`; veredictos en §4.1). **`@Version` está hoy
@@ -48,8 +50,9 @@
   §8**: el dominio no cargaba la versión → `update` con `version = null` → 500 en escrituras), **RESUELTA el
   2026-11-22** llevando `version` al dominio (29 agregados) con round-trip en los mappers. **493 tests verdes.**
 - **Riesgo #3 — pruebas**: cobertura de **integración casi nula** (1 `@SpringBootTest` de contexto, 1
-  controller probado de ~15); **`feedback` y `metrics` con 0 tests**. Nada detectaría las regresiones de
-  los dos riesgos anteriores (§3.7).
+  controller probado de ~15). **ACTUALIZADO 2026-12-14:** `feedback` y `metrics` **ya NO están en 0**
+  (`feedback` 3 tests, `metrics` 2), y el lost-update de `metrics` (§3.2) **ya tiene cobertura** vía
+  `EventInboxTest` (reintento optimista, M40). La cobertura global sigue delgada (§3.7).
 - **Deuda de documentación**: doc-rot sistémico (docs de diseño y javadocs que describen placeholders
   ya implementados); consolidada y corregida en esta sesión (CLAUDE.md reescrito; este documento es la
   fuente de verdad).
@@ -235,11 +238,11 @@ oferente/admin cableados a API. Ver §3.6 para lo arquitectónico y §4/§5 para
 
 ### 3.1 Seguridad
 
-- **[CRÍTICO] Autorización = solo URL-matchers + `anyRequest().permitAll()`; cero `@PreAuthorize`.**
-  `@PreAuthorize`/`@Secured`/`@EnableMethodSecurity` **no se usan en todo el backend** (verificado).
-  CLAUDE.md afirma lo contrario. Todo endpoint no listado explícitamente en `SecurityConfig` queda
-  **abierto**. La "autorización fina en el servicio" que CLAUDE.md promete **solo se cumple en
-  `requests` y `feedback`**; falta en `services`, `profiles`, `categories`, `notifications`.
+- ~~**[CRÍTICO] Autorización = solo URL-matchers + `anyRequest().permitAll()`; cero `@PreAuthorize`.**~~
+  **MITIGADO (2026-12-14, M1 parcial):** el default es ahora `anyRequest().authenticated()` (todo endpoint
+  no declarado público nace cerrado) y `@EnableMethodSecurity` está activo. Los IDOR concretos (B1–B4/B14)
+  ya se habían cerrado con `requireOwnership` por endpoint. Lo que FALTA es centralizar esa verificación de
+  propiedad (OwnershipChecker) en vez de parches endpoint-a-endpoint — resto de M1 (§6).
 - **[CRÍTICO] IDOR sin autenticar** (caen en `permitAll` y el servicio no verifica dueño):
   - `PATCH /api/v1/services/{id}`, `DELETE /api/v1/services/{id}` (hard delete),
     `POST /api/v1/services/{id}/activate|deactivate`, `PATCH /api/v1/services/{id}/soft-delete`.
@@ -369,16 +372,22 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
   117 `@Mock`). La integración está **prácticamente ausente**: **1 solo `@SpringBootTest`** (solo carga
   de contexto, `ServiyaApplicationTests`) y **1 solo `@WebMvcTest`** (`AccountControllerIntegrationTest`);
   un único archivo usa `MockMvc` → **solo 1 de ~15 controllers probado**.
-- **[ALTO] Módulos con CERO tests: `feedback` (0) y `metrics` (0).** `metrics` es, además, donde vive
-  el lost-update (§3.2) → **el bug de concurrencia no tiene ningún test que lo detecte**.
+- **[ALTO → PARCIAL] Cobertura creciente en `feedback` y `metrics`.** **ACTUALIZADO 2026-12-14:** ya NO es
+  "0 tests" (`feedback` 3: `FeedbackApiFacadeTest`, `ClientFeedbackServiceTest`, `ServiceFeedbackServiceTest`;
+  `metrics` 2: `MetricsApiFacadeTest`, `ClientMetricsServiceTest`). El lost-update de `metrics` (§3.2) **ya
+  tiene cobertura**: `EventInboxTest` verifica el reintento ante `OptimisticLockingFailureException` (M40).
+  Falta aún profundizar los otros 5 servicios de métricas y los adaptadores de persistencia (0 `@DataJpaTest`).
 - **Sin tests de persistencia reales** (0 `@DataJpaTest`; los "adapter tests" mockean el repositorio)
   → nada valida mappers/queries contra una BD real.
-- **Sin tests de autorización/endpoint** → los IDOR (B1–B4) y el `permitAll` por defecto no están
-  cubiertos: ninguna prueba fallaría ante esas regresiones de seguridad.
-- **Sin tests de concurrencia** → B7 (lost-update) y B8 (propuestas duplicadas) no se reproducen.
+- **Tests de autorización/endpoint** (ACTUALIZADO 2026-12-14): existe `SecurityAuthorizationTest`
+  (@SpringBootTest+MockMvc+spring-security-test) que fija el default `authenticated()` y la allow-list
+  pública (fallaría si se volviera a `permitAll()` por defecto o se abriera un endpoint sensible). Falta
+  aún cubrir la verificación de PROPIEDAD por servicio (owner-vs-otro) con tokens de distinto userId.
+- **Sin tests de concurrencia** → ~~B7 (lost-update)~~ cubierto por `EventInboxTest` (2026-12-14); B8
+  (propuestas duplicadas) aún no se reproduce.
 - **Sin tooling de cobertura** (no jacoco) ni fase de integración separada (no failsafe) en `pom.xml`.
 - **Reparto por módulo**: users 8, services 9, requests 6, reports 3, profiles 2, notifications 2,
-  shared 2, admin 1, **feedback 0, metrics 0**. (requests y services son los mejor cubiertos; el resto,
+  shared 2, admin 1, **feedback 3, metrics 2** (ACTUALIZADO 2026-12-14; antes 0 y 0; + `EventInboxTest` en shared/events). (requests y services son los mejor cubiertos; el resto,
   parcial o nulo.)
 
 ---
@@ -506,10 +515,18 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 
 ### 6.1 Fundacionales (habilitan todo lo demás)
 
-- **M1 — Capa de autorización centralizada.** Activar `@EnableMethodSecurity` + `@PreAuthorize` para
-  el gate de rol y un patrón uniforme de verificación de propiedad en el servicio (un
-  `OwnershipChecker`/política). Elimina de raíz la clase de bugs IDOR (B1–B4, B14) en vez de parchear
-  endpoint por endpoint. Cambiar el default a `authenticated()` y declarar lo público explícitamente.
+- **M1 — Capa de autorización centralizada.** **PARCIAL — default cerrado HECHO (2026-12-14):**
+  `SecurityConfig` pasó de `anyRequest().permitAll()` a **`anyRequest().authenticated()`** con allow-list
+  explícita de SOLO las lecturas públicas (catálogo de servicios, perfil/reputación del oferente, categorías,
+  catálogos de tags, platform/stats, auth, swagger, jwks). La reputación del CLIENTE queda autenticada
+  (solo relevante en flujos con sesión). Ahora ningún endpoint queda abierto "por
+  olvido" y los nuevos nacen cerrados. Se añadió `@EnableMethodSecurity` (hook para `@PreAuthorize`, inerte
+  hasta usarse). Cubierto por `SecurityAuthorizationTest` (@SpringBootTest+MockMvc+spring-security-test):
+  anónimo→401 en protegidos (incl. `GET /service-requests/{id}`, que antes caía en permitAll), público
+  alcanzable, y con JWT el gate pasa. En esta rama (`api-gateway`) el gate de ROL vive en el gateway (decisión
+  #8), así que `@PreAuthorize` de rol en el monolito no aplica. **PENDIENTE de M1:** sustituir los chequeos
+  de propiedad dispersos (`requireOwnership`/`requireParticipant`, parches por endpoint de B1–B4/B14) por un
+  **`OwnershipChecker` uniforme** (componente o `@PreAuthorize` con SpEL) para que no sean endpoint-a-endpoint.
 - **M2 — Bloqueo optimista (`@Version`) + contadores atómicos.** `@Version` en todas las entidades;
   para métricas, `UPDATE … SET x = x + ?` atómico (o reproyección) en vez de read-modify-write.
   Resuelve B7, B8, B10.
@@ -560,7 +577,8 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   estrangulamiento: sin tests que fijen el comportamiento, refactorizar fronteras y partir servicios es
   a ciegas. Incluye: **(a)** tests de **integración con Testcontainers** (MySQL real) por módulo/flujo;
   **(b)** tests de **controlador + seguridad** (`@WebMvcTest` + `spring-security-test`/`@WithMockUser`)
-  que cubran autorización e IDOR (B1–B4); **(c)** cubrir **`feedback` y `metrics`** (hoy en 0), con
+  que cubran autorización e IDOR (B1–B4); **(c)** profundizar **`feedback` y `metrics`** (ACTUALIZADO
+  2026-12-14: ya NO en 0 — feedback 3 / metrics 1; falta cobertura de servicios/listeners), con
   **tests de concurrencia** para el lost-update (B7) y las propuestas duplicadas (B8); **(d) jacoco**
   + umbral de cobertura y **failsafe** (fase de integración separada); **(e)** al partir, **contract
   tests** (Spring Cloud Contract / Pact) entre el API gateway y cada servicio, y sobre los esquemas de
@@ -655,11 +673,17 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   corto (reusar el patrón de Fase 4), caché de direcciones→coordenadas (encaja con `redis-cache`, Fase 6),
   y rate-limit de salida. Revisar además si `spring-boot-starter-webflux` (traído solo por `WebClient` en
   una app servlet) se puede sustituir por `RestClient` para no cargar el stack reactivo completo.
-- **M40 — `@Version` sin retry en métricas (refinar B7)**: `@Version` convierte el lost-update en
-  `OptimisticLockException`, pero **no hay reintento**: en el listener `@TransactionalEventListener`
-  (AFTER_COMMIT, REQUIRES_NEW) la excepción se loguea y **el incremento de métrica se pierde** bajo
-  contención. Es mejor que corromper, pero incompleto. Cierre real = **M2** (contadores atómicos por SQL:
-  `UPDATE ... SET x = x + 1 WHERE id=? AND version=?`) o añadir retry con backoff en los listeners.
+- ~~**M40 — `@Version` sin retry en métricas (refinar B7)**~~ **RESUELTO (2026-12-14): retry con backoff
+  en el inbox.** `@Version` convertía el lost-update en `OptimisticLockException` que el listener
+  AFTER_COMMIT logueaba y **perdía** el incremento bajo contención. Ahora `EventInbox.runOnce` (el único
+  chokepoint por el que pasan los 18 listeners de métricas) ejecuta cada intento en su propia transacción
+  vía `TransactionTemplate` (REQUIRES_NEW) dentro de un **bucle de reintento** (`MAX_ATTEMPTS=5`, backoff
+  lineal + jitter) que captura `OptimisticLockingFailureException`/`CannotAcquireLockException`: al chocar,
+  reabre tx, **re-lee la fila fresca y re-aplica** el incremento → ningún incremento se pierde. Elegida la
+  vía "retry" (de las dos que planteaba M2/B7) por ser un único punto de cambio sin reescribir cada
+  contador a SQL atómico. Cubierto por `EventInboxTest` (idempotencia + reintento hasta éxito + agotamiento)
+  y `ClientMetricsServiceTest`. Con esto **B7 queda cerrado del todo** (antes "parcial": corrupción evitada
+  pero incremento perdible). La opción de contador atómico SQL puro queda como mejora futura opcional (M2).
 - **M38 — Secretos de dev (`JWT_SECRET` y `ENCRYPTION_KEY`) marcados inseguros por el guard B6**: tras
   integrar `main`, el guard de B6 rechaza secretos con `dev-`/`change-me`/`example`/`default` o <32 chars,
   **tanto en `JwtService` (JWT_SECRET) como en `PiiAttributeConverter` (ENCRYPTION_KEY)**. Con los valores

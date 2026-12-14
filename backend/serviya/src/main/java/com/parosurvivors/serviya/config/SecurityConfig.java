@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -51,6 +52,9 @@ import org.springframework.security.web.SecurityFilterChain;
  * ({@code reset-email}) en {@code AuthController} y el interceptor {@code @RateLimit} por endpoint.</p>
  */
 @Configuration
+// M1: habilita @PreAuthorize/@PostAuthorize para la autorización fina futura (p. ej. un OwnershipChecker
+// vía @PreAuthorize). Inerte mientras no haya anotaciones; hoy la propiedad se valida en los servicios.
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
@@ -103,43 +107,41 @@ public class SecurityConfig {
             // Sin CORS: lo resuelve el gateway (T4.5). REST stateless: sin cookies de sesión.
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            // M1 (2026-12-14): el DEFAULT pasó de permitAll() a authenticated(). Solo se declara PÚBLICO lo
+            // que un visitante sin JWT debe poder ver (abajo); todo lo demás exige sesión válida. El gate de
+            // ROL lo aplica el gateway (decisión #8) y la verificación de PROPIEDAD va en los servicios
+            // (requireOwnership/requireParticipant). Así ningún endpoint queda abierto "por olvido" y los
+            // endpoints nuevos nacen cerrados salvo que se declaren públicos a propósito.
             .authorizeHttpRequests(auth -> auth
-                // Autenticacion publica (login/registro/recuperacion) — RF-001/RF-002
+                // --- Público: autenticación (login/registro/recuperación) — RF-001/RF-002 ---
                 .requestMatchers("/api/v1/auth/**").permitAll()
-                // Documentacion OpenAPI/Swagger
+                // --- Público: documentación OpenAPI/Swagger ---
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
-                // JWKS: clave publica para verificar los access tokens ES256. Publico por definicion (lo
-                // consumen gateway y servicios por la red interna).
+                // --- Público: JWKS (clave pública ES256; la consumen gateway y servicios por la red interna) ---
                 .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
-                // Area propia del oferente: SIEMPRE exige login (la identidad sale del JWT). Antes de la regla
-                // publica de abajo para que "me" no haga match con el comodin del id.
+
+                // Área propia del oferente: SIEMPRE login. ANTES de la regla pública de abajo para que "me"
+                // no haga match con el comodín del id.
                 .requestMatchers("/api/v1/offerers/me/**").authenticated()
-                // Perfil publico del oferente — RF-027: accesible por visitantes (sin JWT).
+
+                // --- Público (solo GET): catálogo y reputación visibles por un visitante ---
+                // Perfil público del oferente + sus servicios/métricas/feedback — RF-027.
                 .requestMatchers(HttpMethod.GET, "/api/v1/offerers/*", "/api/v1/offerers/*/**").permitAll()
-                // Perfil y cuenta del usuario autenticado — RF-005/006/008/010/011.
-                .requestMatchers("/api/v1/users/me/**").authenticated()
-                // Modulo admin, acciones/lecturas de moderacion y crear categoria: el ROL lo aplica ahora el
-                // GATEWAY (decision #8). Aqui solo se exige sesion valida; la logica de dominio va en los servicios.
-                .requestMatchers("/api/v1/admin/**").authenticated()
-                .requestMatchers("/api/v1/reports/*/actions/**").authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/v1/reports", "/api/v1/reports/*").authenticated()
-                .requestMatchers(HttpMethod.POST, "/api/v1/categories").authenticated()
-                // Crear un reporte: cualquier usuario autenticado (el reporterId sale del JWT).
-                .requestMatchers(HttpMethod.POST, "/api/v1/reports/**").authenticated()
-                // Reportes recibidos/enviados de un usuario: autenticado; el chequeo propio-o-admin va en el controlador.
-                .requestMatchers(HttpMethod.GET, "/api/v1/users/*/reports/**").authenticated()
-                // Escrituras del catalogo de servicios (modulo 3): exigen login; el chequeo de dueño va en el servicio.
-                .requestMatchers(HttpMethod.POST, "/api/v1/services").authenticated()
-                .requestMatchers(HttpMethod.PATCH, "/api/v1/services/*/soft-delete").authenticated()
-                .requestMatchers(HttpMethod.PATCH, "/api/v1/services/*").authenticated()
-                .requestMatchers(HttpMethod.DELETE, "/api/v1/services/*").authenticated()
-                .requestMatchers(HttpMethod.POST,
-                        "/api/v1/services/*/activate", "/api/v1/services/*/deactivate").authenticated()
-                // Direcciones por id (modulo 2): las escrituras exigen login; el chequeo de dueño va en AddressService.
-                .requestMatchers(HttpMethod.PATCH, "/api/v1/addresses/*").authenticated()
-                .requestMatchers(HttpMethod.DELETE, "/api/v1/addresses/*").authenticated()
-                // El resto se mantiene abierto por ahora (modulos aun no implementados)
-                .anyRequest().permitAll()
+                // Catálogo de servicios: listado, búsqueda, detalle, reseñas y métricas del servicio.
+                .requestMatchers(HttpMethod.GET, "/api/v1/services", "/api/v1/services/**").permitAll()
+                // Estadísticas de plataforma (contadores de la landing pública).
+                .requestMatchers(HttpMethod.GET, "/api/v1/platform/stats").permitAll()
+                // Categorías y catálogos de tags (listas públicas de referencia).
+                .requestMatchers(HttpMethod.GET, "/api/v1/categories", "/api/v1/categories/**").permitAll()
+                .requestMatchers(HttpMethod.GET,
+                        "/api/v1/client-feedback-tags", "/api/v1/service-feedback-tags").permitAll()
+                // NOTA M1 (2026-12-14): la reputación del CLIENTE (`/api/v1/clients/*/**` y
+                // `/api/v1/users/*/client-feedback`) NO es pública — queda autenticada por el default de
+                // abajo. A diferencia del oferente/servicio (catálogo público), la reputación de un cliente
+                // solo es relevante en flujos autenticados (p. ej. un oferente evaluando una solicitud).
+
+                // --- DEFAULT: todo lo demás exige sesión válida (M1) ---
+                .anyRequest().authenticated()
             )
             // Sin token valido -> 401; token valido sin permiso -> 403. Cuerpo uniforme via RestAccessErrorHandler.
             .exceptionHandling(ex -> ex
