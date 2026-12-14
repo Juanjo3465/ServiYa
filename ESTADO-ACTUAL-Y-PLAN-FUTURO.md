@@ -696,6 +696,24 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   →500).
 - **M31 — Idempotency keys** en POST de estado (aceptar/crear): elimina la clase "doble submit",
   incluida la carrera de propuestas (B8) a nivel de API.
+  **✅ RESUELTO (2026-12-14):** mecanismo opt-in por cabecera `Idempotency-Key` sobre endpoints POST
+  anotados con `@Idempotent` (kernel `shared/idempotency`). Flujo: `IdempotencyInterceptor` (sobre
+  `/api/v1/**`, tras el de rate-limit) reclama la clave por `(userId, scope, key)` vía
+  `IdempotencyService` → `IdempotencyStoreAdapter` (INSERT `status=IN_PROGRESS` en tabla
+  `idempotency_keys`, `@Transactional(REQUIRES_NEW)` + `saveAndFlush`; la violación de UNIQUE se
+  traduce a `DuplicateIdempotencyKeyException`). Tres resultados: **Claimed** (primera vez → ejecuta y,
+  en `afterCompletion`, si fue 2xx guarda status+body+contentType, si no libera la clave),
+  **Replay** (clave ya COMPLETED → repite la respuesta guardada sin re-ejecutar el negocio),
+  **InProgress** (clave en vuelo → **409**). El body se captura con `IdempotencyResponseCachingFilter`
+  (`ContentCachingResponseWrapper`); no se usó AOP porque aspectjweaver no está en el classpath.
+  Anotados los POST de estado: 7 de `ServiceRequestController`, 4 de `RescheduleProposalController`
+  (incluye la carrera B8 de propuestas) y los 2 `submit*Feedback`. Limpieza por
+  `IdempotencyKeyCleanupScheduler` (`@Scheduled` + `DistributedLock sched:idempotency-cleanup`,
+  retención `serviya.idempotency.retention-hours:24`). Entidad mapeada con
+  `@JdbcTypeCode(SqlTypes.LONGVARCHAR)` en `response_body` (longtext) — **NO** `@Lob String`, que en
+  Hibernate 6 espera tinytext/CLOB y rompe `validate`. Migración `V3__idempotency_keys.sql`.
+  Verificado: unit del protocolo (6), integración MVC dedup+replay con controller de prueba (H2),
+  `SchemaValidationIT` con V1+V3 contra MySQL real (`validate` verde), context-load + ArchUnit.
 - **M32 — Export de datos / derecho al olvido** (completa consent + soft-delete existentes).
 
 **6.5.b — Comportamiento y diseño**
