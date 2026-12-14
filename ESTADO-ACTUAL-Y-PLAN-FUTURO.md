@@ -584,6 +584,18 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   Liquibase (el equipo ya escribe SQL, MySQL, modelo simple). En microservicios, **cada servicio** versiona
   su propio esquema con sus migraciones. Da esquema reproducible entre entornos y migraciones de datos
   seguras; prerrequisito de la BD-por-servicio.
+  **PARCIAL (2026-12-14):** Flyway cableado en el monolito — deps `flyway-core`+`flyway-mysql` (versión del
+  BOM) y `src/main/resources/db/migration/V1__baseline.sql` (36 tablas) **generado del esquema real de la
+  MySQL viva** (`mysqldump --no-data`, limpiando GTID/LOG_BIN/`DROP`/contadores `AUTO_INCREMENT`) — no del
+  `create_database.sql`, para que refleje lo que las entidades esperan (incl. columnas `version` de B10 que
+  solo creaba `ddl-auto:update`). Config: `ddl-auto: ${DDL_AUTO:update}` y `flyway.enabled:
+  ${FLYWAY_ENABLED:false}` + `baseline-on-migrate`. **Default = runtime intacto** (dev sigue con initdb +
+  `update`); activación prod: `FLYWAY_ENABLED=true DDL_AUTO=validate`. Verificado: V1 **aplica limpio en
+  MySQL 8.4** (schema desechable → 36 tablas, orden de FKs OK), compile + context-load (Flyway off en H2) +
+  ArchUnit verdes. **Falta para cerrar:** (1) boot en vivo con `FLYWAY_ENABLED=true DDL_AUTO=validate` (muy
+  probable OK: V1≡esquema vivo≡entidades); (2) decisión de hacerlo default y retirar el DDL del initdb
+  (`01_create_database.sql` pasaría a solo-seeds o a `V2__seed` dev), cerrando el doble mecanismo. Con esto
+  **B10** (columnas `version` fuera del SQL base) queda capturado en V1.
 - **M24 — ⚙️ Estrategia de pruebas (red de seguridad de la migración).** Prerrequisito real del
   estrangulamiento: sin tests que fijen el comportamiento, refactorizar fronteras y partir servicios es
   a ciegas. Incluye: **(a)** tests de **integración con Testcontainers** (MySQL real) por módulo/flujo;

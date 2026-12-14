@@ -20,8 +20,20 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     hibernate:
-      ddl-auto: update
+      # M25: parametrizado. Default `update` conserva el comportamiento histórico (dev). En prod poner
+      # DDL_AUTO=validate (Hibernate solo valida contra el esquema que gobierna Flyway, no lo modifica).
+      ddl-auto: ${DDL_AUTO:update}
     show-sql: false
+  # M25: migraciones versionadas con Flyway. DESACTIVADO por defecto (FLYWAY_ENABLED=false) para no cambiar
+  # el runtime actual (dev sigue con initdb SQL + ddl-auto:update). Activar junto con DDL_AUTO=validate:
+  #   FLYWAY_ENABLED=true DDL_AUTO=validate
+  # baseline-on-migrate marca una BD ya existente (poblada por initdb) como baselined en V1 sin re-ejecutar
+  # V1; en un volumen limpio sin initdb, Flyway aplica V1 (esquema completo) y luego valida.
+  flyway:
+    enabled: ${FLYWAY_ENABLED:false}
+    baseline-on-migrate: true
+    baseline-version: 1
+    locations: classpath:db/migration
   data:
     web:
       pageable:
