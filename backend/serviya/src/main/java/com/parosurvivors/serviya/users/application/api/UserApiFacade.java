@@ -162,6 +162,11 @@ public class UserApiFacade implements UserQueryApi, UserCommandApi {
     }
 
     @Override
+    public void markEmailVerified(Long userId) {
+        userServicePort.markEmailVerified(userId);
+    }
+
+    @Override
     public void assignRole(Long userId, String roleName) {
         userRoleServicePort.assignRole(userId, toRoleName(roleName));
     }

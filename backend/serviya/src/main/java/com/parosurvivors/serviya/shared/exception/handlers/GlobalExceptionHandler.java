@@ -2,6 +2,7 @@ package com.parosurvivors.serviya.shared.exception.handlers;
 
 import com.parosurvivors.serviya.shared.dto.ErrorResponse;
 import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
+import com.parosurvivors.serviya.shared.exceptions.EmailNotVerifiedException;
 import com.parosurvivors.serviya.shared.exceptions.ForbiddenException;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
 import com.parosurvivors.serviya.shared.exceptions.RateLimitExceededException;
@@ -65,6 +66,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ErrorResponse> handleForbidden(ForbiddenException ex, HttpServletRequest request) {
         return build(request, HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage());
+    }
+
+    // M27: 403 con código propio para que el frontend distinga "verifica tu correo" de un forbidden genérico.
+    @ExceptionHandler(EmailNotVerifiedException.class)
+    public ResponseEntity<ErrorResponse> handleEmailNotVerified(EmailNotVerifiedException ex,
+                                                                HttpServletRequest request) {
+        return build(request, HttpStatus.FORBIDDEN, "EMAIL_NOT_VERIFIED", ex.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

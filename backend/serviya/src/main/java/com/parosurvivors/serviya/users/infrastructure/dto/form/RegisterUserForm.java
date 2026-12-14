@@ -1,10 +1,10 @@
 package com.parosurvivors.serviya.users.infrastructure.dto.form;
 
+import com.parosurvivors.serviya.shared.validation.StrongPassword;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 /**
@@ -16,7 +16,7 @@ import java.math.BigDecimal;
 @Schema(description = "Datos de registro de un nuevo usuario (CLIENT u OFFERER)")
 public record RegisterUserForm(
         @NotBlank @Email String email,
-        @NotBlank @Size(min = 8) String password,
+        @NotBlank @StrongPassword String password,
         @NotBlank String fullName,
         // Rol deseado: CLIENT u OFFERER (nunca ADMIN). Va en el body, no en query.
         @NotBlank String role,

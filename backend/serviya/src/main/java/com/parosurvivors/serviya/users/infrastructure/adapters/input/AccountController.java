@@ -7,6 +7,7 @@ import com.parosurvivors.serviya.users.application.ports.input.UserServicePort;
 import com.parosurvivors.serviya.users.infrastructure.dto.response.AuthResponse;
 import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
+import com.parosurvivors.serviya.shared.security.RequiresVerifiedEmail;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import com.parosurvivors.serviya.users.infrastructure.adapters.input.api.AccountApi;
 import com.parosurvivors.serviya.users.infrastructure.dto.form.ChangeEmailForm;
@@ -100,6 +101,7 @@ public class AccountController implements AccountApi {
     @Override
     @PostMapping("/me/roles/offerer")
     @Idempotent
+    @RequiresVerifiedEmail
     public ResponseEntity<AuthResponse> acquireOffererRole() {
         return ResponseEntity.ok(mapper.toResponse(authService.acquireRole(currentUserId(), "OFFERER")));
     }
@@ -108,6 +110,7 @@ public class AccountController implements AccountApi {
     @Override
     @PostMapping("/me/roles/client")
     @Idempotent
+    @RequiresVerifiedEmail
     public ResponseEntity<AuthResponse> acquireClientRole() {
         return ResponseEntity.ok(mapper.toResponse(authService.acquireRole(currentUserId(), "CLIENT")));
     }

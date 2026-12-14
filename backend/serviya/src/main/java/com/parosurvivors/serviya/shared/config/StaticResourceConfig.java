@@ -5,6 +5,7 @@ import com.parosurvivors.serviya.shared.idempotency.application.IdempotencyServi
 import com.parosurvivors.serviya.shared.idempotency.infrastructure.IdempotencyInterceptor;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimitInterceptor;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimiter;
+import com.parosurvivors.serviya.shared.security.VerifiedEmailInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -46,6 +47,10 @@ public class StaticResourceConfig implements WebMvcConfigurer {
             registry.addInterceptor(new RateLimitInterceptor(rateLimiter, objectMapper))
                     .addPathPatterns("/api/v1/**");
         }
+        // Gate de email verificado (M27). Sin dependencias (lee el SecurityContext), se registra siempre.
+        // ANTES de la idempotencia: si corta con 403, no se llega a reclamar la clave de idempotencia.
+        registry.addInterceptor(new VerifiedEmailInterceptor())
+                .addPathPatterns("/api/v1/**");
         // Idempotencia (M31). ObjectProvider: en slices @WebMvcTest sin el servicio no se registra (igual
         // que el rate limit). Se registra DESPUÉS del rate limit (reclamar la clave tras pasar la cuota).
         IdempotencyService idempotencyService = idempotencyServiceProvider.getIfAvailable();

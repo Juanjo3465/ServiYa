@@ -14,6 +14,7 @@ import com.parosurvivors.serviya.requests.infrastructure.mappers.ServiceRequestW
 import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
+import com.parosurvivors.serviya.shared.security.RequiresVerifiedEmail;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -95,6 +96,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @PostMapping("/api/v1/service-requests")
     @RateLimit("request-write")
     @Idempotent
+    @RequiresVerifiedEmail
     public ResponseEntity<ServiceRequestResponse> createRequest(@Valid @RequestBody CreateServiceRequestForm form) {
         ServiceRequestResponse response = mapper.toResponse(
                 commandService.createRequest(mapper.toCommand(form, CurrentUser.id())));

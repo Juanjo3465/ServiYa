@@ -14,6 +14,7 @@ import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceWebMappe
 import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
+import com.parosurvivors.serviya.shared.security.RequiresVerifiedEmail;
 import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,7 @@ public class ServiceController implements ServiceApi {
     @PostMapping(value = "/api/v1/services", consumes = {"multipart/form-data"})
     @RateLimit("service-write")
     @Idempotent
+    @RequiresVerifiedEmail
     public ResponseEntity<ServiceResponse> create(
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "description", required = false) String description,

@@ -5,6 +5,7 @@ import com.parosurvivors.serviya.users.infrastructure.dto.form.LoginForm;
 import com.parosurvivors.serviya.users.infrastructure.dto.form.RegisterUserForm;
 import com.parosurvivors.serviya.users.infrastructure.dto.form.RequestPasswordResetForm;
 import com.parosurvivors.serviya.users.infrastructure.dto.form.ValidatePasswordResetTokenForm;
+import com.parosurvivors.serviya.users.infrastructure.dto.form.VerifyEmailForm;
 import com.parosurvivors.serviya.users.infrastructure.dto.response.AuthResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -95,4 +96,22 @@ public interface AuthApi {
             @ApiResponse(responseCode = "409", description = "Token invalido, usado o expirado")
     })
     ResponseEntity<Void> confirmPasswordReset(ConfirmPasswordResetForm form);
+
+    @Operation(summary = "Verificar email",
+            description = "Confirma la direccion de correo consumiendo el token del enlace (body, no query). "
+                    + "El userId sale del token. M27.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Correo verificado (o ya estaba verificado)"),
+            @ApiResponse(responseCode = "409", description = "Token invalido, usado o expirado")
+    })
+    ResponseEntity<Void> verifyEmail(VerifyEmailForm form);
+
+    @Operation(summary = "Reenviar verificacion de email",
+            description = "Reenvia el correo de verificacion al usuario autenticado. No-op si ya esta "
+                    + "verificado. La identidad sale del access token. M27.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "Solicitud aceptada (envio asincrono)"),
+            @ApiResponse(responseCode = "401", description = "No autenticado")
+    })
+    ResponseEntity<Void> resendVerificationEmail();
 }

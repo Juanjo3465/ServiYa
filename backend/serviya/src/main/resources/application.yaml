@@ -195,6 +195,13 @@ serviya:
   # Emisión de access tokens ES256 + JWKS (Fase 1, guia-implementacion-auth.md). Las claves se inyectan por
   # entorno (nunca en el repo); el gestor de secretos de prod queda como deuda (P1.1 / D-14).
   security:
+    # M27: politica de fortaleza de contrasena (endurece el antiguo min 8). Configurable sin tocar codigo.
+    password:
+      min-length: ${PASSWORD_MIN_LENGTH:8}
+      require-lowercase: ${PASSWORD_REQUIRE_LOWERCASE:true}
+      require-uppercase: ${PASSWORD_REQUIRE_UPPERCASE:true}
+      require-digit: ${PASSWORD_REQUIRE_DIGIT:true}
+      require-special: ${PASSWORD_REQUIRE_SPECIAL:false}
     jwt:
       private-key: ${JWT_PRIVATE_KEY:}
       public-key: ${JWT_PUBLIC_KEY:}
@@ -243,6 +250,8 @@ serviya:
   # Por entorno: dev http://localhost:5173/reset-password | docker http://localhost:8081/reset-password
   frontend:
     reset-url: ${FRONTEND_RESET_URL:http://localhost:5173/reset-password}
+    # M27: base del enlace de verificacion de email. Por entorno igual que reset-url.
+    verify-email-url: ${FRONTEND_VERIFY_EMAIL_URL:http://localhost:5173/verify-email}
   password-reset:
     # Ventana de validez del enlace. Corta a proposito: es una credencial que viaja por correo.
     token-ttl-minutes: ${PASSWORD_RESET_TTL_MINUTES:30}
@@ -250,6 +259,12 @@ serviya:
       # Limpieza de tokens caducados. Mantenimiento sin urgencia (la validacion ya los rechaza
       # aunque sigan en la tabla), por eso a diario de madrugada.
       cleanup-expired: ${PASSWORD_RESET_CLEANUP_CRON:0 30 3 * * *}
+  # M27: verificacion de email en el registro.
+  email-verification:
+    # Ventana de validez del enlace (24h: verificar no es tan urgente como un reset de contrasena).
+    token-ttl-minutes: ${EMAIL_VERIFICATION_TTL_MINUTES:1440}
+    cron:
+      cleanup-expired: ${EMAIL_VERIFICATION_CLEANUP_CRON:0 45 3 * * *}
 
 springdoc:
   swagger-ui:

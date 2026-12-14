@@ -33,7 +33,7 @@ class JwtServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void issuedTokenCarriesContractClaims() {
-        IssuedToken issued = service.issue(42L, List.of(RoleName.CLIENT, RoleName.OFFERER));
+        IssuedToken issued = service.issue(42L, List.of(RoleName.CLIENT, RoleName.OFFERER), true);
 
         Jws<Claims> jws = Jwts.parser()
                 .verifyWith(keys.publicKey())
@@ -52,5 +52,7 @@ class JwtServiceTest {
         assertThat(claims.getIssuedAt()).isNotNull();
         assertThat(claims.getExpiration()).isAfter(claims.getIssuedAt());
         assertThat((List<String>) claims.get("roles", List.class)).containsExactly("CLIENT", "OFFERER");
+        // M27: el claim email_verified viaja en el access token (lo lee el gate de acciones sensibles).
+        assertThat(claims.get("email_verified", Boolean.class)).isTrue();
     }
 }

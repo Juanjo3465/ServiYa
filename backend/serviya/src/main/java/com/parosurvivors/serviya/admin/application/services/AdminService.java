@@ -88,6 +88,9 @@ public class AdminService implements AdminServicePort {
                 command.documentType(), command.documentNumber(), command.phone(), true,
                 // El alta desde el panel admin no captura direccion; el usuario la agrega luego.
                 null, null, null, null));
+        // M27: las cuentas creadas por un admin son de confianza; su correo queda verificado de entrada
+        // (no se les exige el flujo de verificación por enlace).
+        userCommandApi.markEmailVerified(created.id());
         return new AdminUserSummaryResult(created.id(), created.email(), command.fullName(), null,
                 created.banned(), null, created.createdAt());
     }

@@ -82,6 +82,8 @@ services:
       # Base del enlace de recuperacion de contrasena (RF-003). Con el frontend dockerizado
       # el origen es :8081, no el :5173 de Vite.
       FRONTEND_RESET_URL: ${FRONTEND_RESET_URL:-http://localhost:8081/reset-password}
+      # Base del enlace de verificacion de email (M27). Mismo criterio de origen que el reset.
+      FRONTEND_VERIFY_EMAIL_URL: ${FRONTEND_VERIFY_EMAIL_URL:-http://localhost:8081/verify-email}
       # Redis coord (locks). El contenedor vive en infra/redis/docker-compose.redis.yml (red compartida
       # serviya-redis-net). La app tolera Redis caído al arrancar; el lock de @Scheduled llega en Fase 2.
       REDIS_COORD_HOST: ${REDIS_COORD_HOST:-redis-coord}

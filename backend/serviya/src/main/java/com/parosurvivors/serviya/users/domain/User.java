@@ -32,6 +32,9 @@ public class User {
     private String passwordHash;
     @Builder.Default
     private Boolean banned = false;
+    /** M27: el correo arranca sin verificar; se confirma con el token del enlace. */
+    @Builder.Default
+    private Boolean emailVerified = false;
     private LocalDateTime deletedAt;
     private LocalDateTime createdAt;
 
@@ -73,6 +76,17 @@ public class User {
             throw new InvalidStateException("Invalid email format");
         }
         this.email = newEmail;
+        // M27: un correo nuevo vuelve a estar sin verificar hasta que se confirme el nuevo enlace.
+        this.emailVerified = false;
+    }
+
+    /** M27: marca el correo como verificado (consumido el token del enlace). */
+    public void verifyEmail() {
+        this.emailVerified = true;
+    }
+
+    public boolean isEmailVerified() {
+        return Boolean.TRUE.equals(emailVerified);
     }
 
     public void changePassword(String newPasswordHash) {

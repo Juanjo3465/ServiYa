@@ -689,6 +689,40 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   diferido (§3.1/B15) y es el modelo de auth natural para el API gateway.
 - **M27 — Verificación de email en el registro** (hoy cualquier correo registra) + **política de
   fortaleza de contraseña** (hoy solo ≥8).
+  **✅ RESUELTO (2026-12-14):** modelo **suave + bloqueo de acciones** (decisión del usuario): el usuario
+  sin verificar inicia sesión y usa la app, pero se le **bloquean las acciones sensibles** hasta verificar.
+  - *Política de contraseña*: constraint Bean Validation `@StrongPassword` + `StrongPasswordValidator`
+    (kernel `shared/validation`), configurable por `serviya.security.password.*` (defaults: min 8,
+    minúscula + mayúscula + dígito; carácter especial opcional/apagado). Reemplaza `@Size(min=8)` en
+    `RegisterUserForm`, `ChangePasswordForm`, `ConfirmPasswordResetForm` y `CreateUserByAdminForm`. El
+    mensaje enumera solo los requisitos que fallan. El validador se autoinyecta la config vía `@Value`
+    (la fábrica de validadores de Spring lo gestiona; en slices resuelve los defaults).
+  - *Verificación de email*: columna `users.email_verified` (dominio `User.emailVerified` +
+    `verifyEmail()`/`isEmailVerified()`; `changeEmail()` la vuelve a poner `false`). Infra de token
+    espejo del reset de contraseña: `EmailVerificationToken` + `EmailVerificationService` (SHA-256 hex,
+    `SecureRandom` 256-bit, un solo uso, TTL `serviya.email-verification.token-ttl-minutes:1440`,
+    limpieza `@Scheduled` + `DistributedLock sched:email-verification-cleanup`), `VerifyLinkPort`
+    (`serviya.frontend.verify-email-url`). El registro crea la cuenta, envía bienvenida y encola el correo
+    de verificación (solo EMAIL, enlace en `protectedData` — nunca toca la tabla `notifications`); el
+    usuario queda logueado igual (modelo suave). Cuentas creadas por admin salen auto-verificadas.
+  - *Endpoints* (`AuthController`, públicos bajo `/auth/**`): `POST /auth/verify-email` (token en body,
+    204/409) y `POST /auth/verify-email/resend` (autenticado, `CurrentUser.id()`, 202; no-op si ya está
+    verificado).
+  - *Gate de acciones* (sin acoplar módulos, respeta la regla de módulos hoja de ArchUnit): el estado
+    viaja como **claim `email_verified` del JWT** (`JwtService.issue` lo emite; `TokenProviderPort.issue`
+    ganó el parámetro; `RefreshTokenService`/`UserAuthenticationService` lo releen de BD en cada emisión,
+    así un refresh tras verificar ya trae el claim a `true`). Anotación transversal `@RequiresVerifiedEmail`
+    (kernel `shared/security`) + `VerifiedEmailInterceptor` (lee `CurrentUser.isEmailVerified()`; registrado
+    en `StaticResourceConfig` **antes** de idempotencia). Si el correo no está verificado lanza
+    `EmailNotVerifiedException` → **403** con código propio `EMAIL_NOT_VERIFIED` (distinto de `FORBIDDEN`
+    genérico, para que el frontend muestre "verifica tu correo"). Anotados: crear servicio, crear solicitud,
+    adquirir rol OFFERER/CLIENT.
+  - *Migración* `V4__email_verification.sql` (columna `email_verified` DEFAULT 1 para no romper cuentas
+    pre-existentes/seed; la app siempre fija el valor explícito; tabla `email_verification_tokens`).
+  - *Verificado*: unit `EmailVerificationServiceTest` (9) + `StrongPasswordValidatorTest` (8); tests de
+    emisión de token adaptados (`JwtServiceTest` + claim, `RefreshTokenServiceTest`,
+    `UserAuthenticationServiceTest` con envío de verificación en register, `AccountControllerIntegrationTest`);
+    `SchemaValidationIT` con V1+V3+V4 contra MySQL real (`validate` verde); ArchUnit (9).
 - **M28 — Audit log transversal** de acciones sensibles/admin (hoy solo existe `report_actions`).
 - **M29 — MFA para admins** + bloqueo progresivo en login (complementa el rate limiting).
 - **M30 — Validación consistente**: activar `@Valid` donde falta (slots), validar formatos

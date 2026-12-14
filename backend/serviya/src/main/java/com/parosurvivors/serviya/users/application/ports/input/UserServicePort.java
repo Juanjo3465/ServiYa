@@ -21,4 +21,7 @@ public interface UserServicePort {
 
     /** Reactiva la cuenta y notifica al usuario por doble canal (INTERNAL + EMAIL) (RF-075). */
     void unbanUser(Long userId);
+
+    /** M27: marca el correo del usuario como verificado (p. ej. alta por admin, ya de confianza). Idempotente. */
+    void markEmailVerified(Long userId);
 }
