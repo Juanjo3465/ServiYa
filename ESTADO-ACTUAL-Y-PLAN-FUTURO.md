@@ -706,14 +706,26 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   **Replay** (clave ya COMPLETED → repite la respuesta guardada sin re-ejecutar el negocio),
   **InProgress** (clave en vuelo → **409**). El body se captura con `IdempotencyResponseCachingFilter`
   (`ContentCachingResponseWrapper`); no se usó AOP porque aspectjweaver no está en el classpath.
-  Anotados los POST de estado: 7 de `ServiceRequestController`, 4 de `RescheduleProposalController`
-  (incluye la carrera B8 de propuestas) y los 2 `submit*Feedback`. Limpieza por
-  `IdempotencyKeyCleanupScheduler` (`@Scheduled` + `DistributedLock sched:idempotency-cleanup`,
-  retención `serviya.idempotency.retention-hours:24`). Entidad mapeada con
-  `@JdbcTypeCode(SqlTypes.LONGVARCHAR)` en `response_body` (longtext) — **NO** `@Lob String`, que en
-  Hibernate 6 espera tinytext/CLOB y rompe `validate`. Migración `V3__idempotency_keys.sql`.
-  Verificado: unit del protocolo (6), integración MVC dedup+replay con controller de prueba (H2),
-  `SchemaValidationIT` con V1+V3 contra MySQL real (`validate` verde), context-load + ArchUnit.
+  Anotados **todos** los POST que crean recurso o tienen efectos no idempotentes: `requests` (7),
+  `reschedule-proposals` (4, incluye la carrera B8), `submit*Feedback` (2), `admin` crear-usuario/ban/
+  unban/grant-role (4), `moderation` warn/ban/revert/close/mark-not-provided/remove (6), crear reporte
+  (3), crear dirección, crear categoría, crear disponibilidad, crear servicio (multipart), aplicar
+  plantilla, activar/desactivar servicio y slots, adquirir rol OFFERER/CLIENT. Se **excluye**
+  `POST /addresses/verify` (lectura, no muta) y los endpoints de `auth` (pre-login: sin `userId` el
+  interceptor no actúa). Como la clave se indexa por `(userId, scope, key)`, los endpoints públicos sin
+  identidad simplemente no entran al mecanismo.
+  **Mejora de cabeceras:** el replay repite status + body + content-type **y** las cabeceras semánticas
+  (p. ej. `Location`, `X-*` de negocio) vía `IdempotencyHeaderCodec` (columna `response_headers`). Un
+  **denylist** excluye cabeceras de framework/por-petición: `Content-Length`/`Content-Type` (recalculada/
+  guardada aparte), hop-by-hop, `Date`/`Server`, `Set-Cookie` (sesión) y `X-Request-Id` (correlación,
+  debe reflejar la petición actual, no la original). Limpieza por `IdempotencyKeyCleanupScheduler`
+  (`@Scheduled` + `DistributedLock sched:idempotency-cleanup`, retención
+  `serviya.idempotency.retention-hours:24`). Entidad mapeada con `@JdbcTypeCode(SqlTypes.LONGVARCHAR)`
+  en `response_body`/`response_headers` (longtext) — **NO** `@Lob String`, que en Hibernate 6 espera
+  tinytext/CLOB y rompe `validate`. Migración `V3__idempotency_keys.sql`.
+  Verificado: unit del protocolo (6), integración MVC dedup+replay **con cabeceras** (Location/X-Custom)
+  con controller de prueba (H2), `SchemaValidationIT` con V1+V3 contra MySQL real (`validate` verde),
+  context-load + ArchUnit (9).
 - **M32 — Export de datos / derecho al olvido** (completa consent + soft-delete existentes).
 
 **6.5.b — Comportamiento y diseño**

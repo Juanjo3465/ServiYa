@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.profiles.api.ProfileQueryApi;
 import com.parosurvivors.serviya.profiles.api.dto.OffererAvailabilitySnapshot;
 import com.parosurvivors.serviya.services.api.ServiceCommandApi;
 import com.parosurvivors.serviya.services.api.dto.AvailabilityTemplateSlot;
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +26,7 @@ public class ServiceAvailabilityTemplateController {
     private final ServiceCommandApi serviceCommandApi;
 
     @PostMapping("/api/v1/service-availabilities/service/{serviceId}/apply-template")
+    @Idempotent
     public ResponseEntity<Void> applyGeneralTemplate(@PathVariable Long serviceId) {
         List<AvailabilityTemplateSlot> slots = profileQueryApi
                 .getAvailabilities(CurrentUser.id()).stream()

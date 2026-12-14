@@ -20,8 +20,9 @@ public interface IdempotencyStorePort {
 
     Optional<IdempotencyRecord> find(Long userId, String scope, String key);
 
-    /** Marca la fila como COMPLETED guardando la respuesta a repetir. */
-    void markCompleted(Long userId, String scope, String key, int status, String body, String contentType);
+    /** Marca la fila como COMPLETED guardando la respuesta a repetir (status + body + content-type + cabeceras). */
+    void markCompleted(Long userId, String scope, String key, int status, String body, String contentType,
+                       String headers);
 
     /** Borra la fila (p. ej. tras un fallo, para permitir reintento con la misma clave). */
     void delete(Long userId, String scope, String key);

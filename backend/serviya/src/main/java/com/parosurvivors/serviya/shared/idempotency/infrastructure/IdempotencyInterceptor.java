@@ -18,10 +18,11 @@ import org.springframework.web.util.WebUtils;
 /**
  * Hace cumplir la idempotencia (M31) en los handlers {@link Idempotent} que reciben {@code Idempotency-Key}.
  *
- * <p>preHandle: reclama la clave. Si ya se completó, REPITE la respuesta guardada (status + body) y corta;
- * si otra petición con la misma clave sigue en curso responde 409; si es la primera, deja pasar y marca la
- * petición para completarla luego. afterCompletion: si el handler respondió 2xx, guarda status+body para
- * repeticiones; si no (error, excepción), LIBERA la clave para permitir reintento.</p>
+ * <p>preHandle: reclama la clave. Si ya se completó, REPITE la respuesta guardada (status + body + cabeceras
+ * repetibles, p. ej. {@code Location}) y corta; si otra petición con la misma clave sigue en curso responde
+ * 409; si es la primera, deja pasar y marca la petición para completarla luego. afterCompletion: si el handler
+ * respondió 2xx, guarda status+body+content-type+cabeceras para repeticiones; si no (error, excepción), LIBERA
+ * la clave para permitir reintento.</p>
  */
 @RequiredArgsConstructor
 public class IdempotencyInterceptor implements HandlerInterceptor {
@@ -81,12 +82,15 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         }
         ContentCachingResponseWrapper wrapper = WebUtils.getNativeResponse(response, ContentCachingResponseWrapper.class);
         String body = wrapper != null ? new String(wrapper.getContentAsByteArray(), resolveCharset(wrapper)) : "";
-        String contentType = wrapper != null ? wrapper.getContentType() : response.getContentType();
-        idempotencyService.complete((Long) userId, scope, key, status, body, contentType);
+        HttpServletResponse source = wrapper != null ? wrapper : response;
+        String contentType = source.getContentType();
+        String headers = IdempotencyHeaderCodec.serialize(source);
+        idempotencyService.complete((Long) userId, scope, key, status, body, contentType, headers);
     }
 
     private void writeReplay(HttpServletResponse response, ClaimResult.Replay replay) throws Exception {
         response.setStatus(replay.status());
+        IdempotencyHeaderCodec.applyTo(response, replay.headers());
         if (replay.contentType() != null && !replay.contentType().isBlank()) {
             response.setContentType(replay.contentType());
         }

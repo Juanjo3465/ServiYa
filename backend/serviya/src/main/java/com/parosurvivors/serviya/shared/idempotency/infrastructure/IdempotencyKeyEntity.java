@@ -55,6 +55,11 @@ public class IdempotencyKeyEntity {
     @Column(name = "response_content_type", length = 150)
     private String responseContentType;
 
+    // Cabeceras repetibles serializadas (Location, X-* de negocio...). longtext por el mismo motivo que el body.
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Column(name = "response_headers")
+    private String responseHeaders;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 }

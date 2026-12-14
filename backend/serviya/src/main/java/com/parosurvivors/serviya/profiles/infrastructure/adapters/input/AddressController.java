@@ -9,6 +9,7 @@ import com.parosurvivors.serviya.profiles.infrastructure.dto.form.VerifyAddressF
 import com.parosurvivors.serviya.profiles.infrastructure.dto.response.AddressResponse;
 import com.parosurvivors.serviya.profiles.infrastructure.dto.response.AddressVerificationResponse;
 import com.parosurvivors.serviya.profiles.infrastructure.mappers.AddressWebMapper;
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import jakarta.validation.Valid;
@@ -44,6 +45,7 @@ public class AddressController implements AddressApi {
     @Override
     @PostMapping("/api/v1/users/me/addresses")
     @RateLimit("address-verify")
+    @Idempotent
     public ResponseEntity<AddressResponse> createAddress(@Valid @RequestBody CreateAddressForm form) {
         AddressResponse response = mapper.toResponse(
                 addressService.createAddress(mapper.toCommand(form, currentUserId())));

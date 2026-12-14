@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.shared.idempotency.infrastructure;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,8 +47,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 @Sql(statements = "CREATE TABLE IF NOT EXISTS idempotency_keys ("
         + "id BIGINT AUTO_INCREMENT PRIMARY KEY, idem_key VARCHAR(255) NOT NULL, scope VARCHAR(255) NOT NULL, "
         + "user_id BIGINT NOT NULL, status VARCHAR(20) NOT NULL, response_status INT, "
-        + "response_body VARCHAR(4000), response_content_type VARCHAR(150), created_at TIMESTAMP NOT NULL, "
-        + "CONSTRAINT uq_idem UNIQUE (user_id, scope, idem_key))")
+        + "response_body VARCHAR(4000), response_content_type VARCHAR(150), response_headers VARCHAR(4000), "
+        + "created_at TIMESTAMP NOT NULL, CONSTRAINT uq_idem UNIQUE (user_id, scope, idem_key))")
 class IdempotencyMvcIT {
 
     static final AtomicInteger COUNTER = new AtomicInteger(0);
@@ -67,7 +68,12 @@ class IdempotencyMvcIT {
         @PostMapping("/api/v1/test-idempotent")
         @Idempotent
         ResponseEntity<String> run() {
-            return ResponseEntity.ok("count=" + COUNTER.incrementAndGet());
+            int n = COUNTER.incrementAndGet();
+            // Location + cabecera de negocio X-* para comprobar que el replay las repite.
+            return ResponseEntity.ok()
+                    .header("Location", "/api/v1/test-idempotent/" + n)
+                    .header("X-Custom", "v" + n)
+                    .body("count=" + n);
         }
     }
 
@@ -76,20 +82,26 @@ class IdempotencyMvcIT {
         COUNTER.set(0);
         var user = jwt().jwt(j -> j.subject("1"));
 
-        // 1ª vez con clave K: ejecuta (count=1)
+        // 1ª vez con clave K: ejecuta (count=1); fija Location + X-Custom
         mockMvc.perform(post("/api/v1/test-idempotent").with(user).header("Idempotency-Key", "K"))
                 .andExpect(status().isOk())
-                .andExpect(content().string("count=1"));
+                .andExpect(content().string("count=1"))
+                .andExpect(header().string("Location", "/api/v1/test-idempotent/1"))
+                .andExpect(header().string("X-Custom", "v1"));
 
-        // 2ª vez con la MISMA clave K: NO re-ejecuta, repite la respuesta guardada (count=1)
+        // 2ª vez con la MISMA clave K: NO re-ejecuta, repite respuesta Y cabeceras guardadas (count=1, v1)
         mockMvc.perform(post("/api/v1/test-idempotent").with(user).header("Idempotency-Key", "K"))
                 .andExpect(status().isOk())
-                .andExpect(content().string("count=1"));
+                .andExpect(content().string("count=1"))
+                .andExpect(header().string("Location", "/api/v1/test-idempotent/1"))
+                .andExpect(header().string("X-Custom", "v1"));
 
-        // clave distinta K2: ejecuta de nuevo (count=2)
+        // clave distinta K2: ejecuta de nuevo (count=2) con sus propias cabeceras
         mockMvc.perform(post("/api/v1/test-idempotent").with(user).header("Idempotency-Key", "K2"))
                 .andExpect(status().isOk())
-                .andExpect(content().string("count=2"));
+                .andExpect(content().string("count=2"))
+                .andExpect(header().string("Location", "/api/v1/test-idempotent/2"))
+                .andExpect(header().string("X-Custom", "v2"));
 
         // sin cabecera: siempre ejecuta (count=3)
         mockMvc.perform(post("/api/v1/test-idempotent").with(user))

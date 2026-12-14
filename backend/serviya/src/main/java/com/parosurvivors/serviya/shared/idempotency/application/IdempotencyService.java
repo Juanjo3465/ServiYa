@@ -38,13 +38,15 @@ public class IdempotencyService {
             return new ClaimResult.Replay(
                     record.responseStatus() != null ? record.responseStatus() : 200,
                     record.responseBody() != null ? record.responseBody() : "",
-                    record.responseContentType());
+                    record.responseContentType(),
+                    record.responseHeaders());
         }
         return new ClaimResult.InProgress();
     }
 
-    public void complete(Long userId, String scope, String key, int status, String body, String contentType) {
-        store.markCompleted(userId, scope, key, status, body, contentType);
+    public void complete(Long userId, String scope, String key, int status, String body, String contentType,
+                         String headers) {
+        store.markCompleted(userId, scope, key, status, body, contentType, headers);
     }
 
     public void release(Long userId, String scope, String key) {

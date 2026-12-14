@@ -38,7 +38,7 @@ class IdempotencyServiceTest {
         doThrow(new DuplicateIdempotencyKeyException())
                 .when(store).insertInProgress(anyLong(), anyString(), anyString(), any());
         when(store.find(USER, SCOPE, KEY)).thenReturn(Optional.of(
-                new IdempotencyRecord(true, 201, "{\"id\":9}", "application/json")));
+                new IdempotencyRecord(true, 201, "{\"id\":9}", "application/json", "Location\t/api/v1/x/9")));
 
         ClaimResult result = service.claim(USER, SCOPE, KEY);
 
@@ -47,6 +47,7 @@ class IdempotencyServiceTest {
         assertThat(replay.status()).isEqualTo(201);
         assertThat(replay.body()).isEqualTo("{\"id\":9}");
         assertThat(replay.contentType()).isEqualTo("application/json");
+        assertThat(replay.headers()).isEqualTo("Location\t/api/v1/x/9");
     }
 
     @Test
@@ -54,7 +55,7 @@ class IdempotencyServiceTest {
         doThrow(new DuplicateIdempotencyKeyException())
                 .when(store).insertInProgress(anyLong(), anyString(), anyString(), any());
         when(store.find(USER, SCOPE, KEY)).thenReturn(Optional.of(
-                new IdempotencyRecord(false, null, null, null)));
+                new IdempotencyRecord(false, null, null, null, null)));
 
         ClaimResult result = service.claim(USER, SCOPE, KEY);
 
@@ -74,8 +75,8 @@ class IdempotencyServiceTest {
 
     @Test
     void complete_delegatesToStore() {
-        service.complete(USER, SCOPE, KEY, 204, "", null);
-        verify(store).markCompleted(eq(USER), eq(SCOPE), eq(KEY), eq(204), eq(""), eq(null));
+        service.complete(USER, SCOPE, KEY, 204, "", null, "Location\t/x");
+        verify(store).markCompleted(eq(USER), eq(SCOPE), eq(KEY), eq(204), eq(""), eq(null), eq("Location\t/x"));
     }
 
     @Test

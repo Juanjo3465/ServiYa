@@ -11,6 +11,7 @@ import com.parosurvivors.serviya.services.infrastructure.dto.form.UpdateServiceF
 import com.parosurvivors.serviya.services.infrastructure.dto.response.ServiceResponse;
 import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceWebMapper;
 
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -41,6 +42,7 @@ public class ServiceController implements ServiceApi {
     @Override
     @PostMapping(value = "/api/v1/services", consumes = {"multipart/form-data"})
     @RateLimit("service-write")
+    @Idempotent
     public ResponseEntity<ServiceResponse> create(
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "description", required = false) String description,
@@ -205,6 +207,7 @@ public class ServiceController implements ServiceApi {
 
     @Override
     @PostMapping("/api/v1/services/{id}/activate")
+    @Idempotent
     public ResponseEntity<Void> activate(
             @Parameter(description = "ID del servicio") @PathVariable Long id) {
         marketplaceService.activate(id, CurrentUser.id(), CurrentUser.isAdmin());
@@ -213,6 +216,7 @@ public class ServiceController implements ServiceApi {
 
     @Override
     @PostMapping("/api/v1/services/{id}/deactivate")
+    @Idempotent
     public ResponseEntity<Void> deactivate(
             @Parameter(description = "ID del servicio") @PathVariable Long id) {
         marketplaceService.deactivate(id, CurrentUser.id(), CurrentUser.isAdmin());

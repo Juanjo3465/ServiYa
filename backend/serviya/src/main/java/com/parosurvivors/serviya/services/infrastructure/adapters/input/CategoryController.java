@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.services.application.ports.input.MarketplaceCategoryPort;
 import com.parosurvivors.serviya.services.infrastructure.mappers.CategoryWebMapper;
 import com.parosurvivors.serviya.services.infrastructure.dto.response.CategoryResponse;
@@ -34,6 +35,7 @@ public class CategoryController implements CategoryApi {
 
     @Override
     @PostMapping
+    @Idempotent
     public ResponseEntity<CategoryResponse> create(@Valid @RequestBody CreateCategoryForm form) {
         CategoryResponse response = mapper.toResponse(
             marketplaceCategory.create(mapper.toCommand(form))

@@ -9,6 +9,7 @@ CREATE TABLE `idempotency_keys` (
   `response_status` int DEFAULT NULL,
   `response_body` longtext COLLATE utf8mb4_unicode_ci,
   `response_content_type` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `response_headers` longtext COLLATE utf8mb4_unicode_ci,
   `created_at` datetime(6) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_idempotency` (`user_id`,`scope`,`idem_key`)

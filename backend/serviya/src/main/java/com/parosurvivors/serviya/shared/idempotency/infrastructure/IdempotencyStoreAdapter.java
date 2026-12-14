@@ -52,17 +52,20 @@ public class IdempotencyStoreAdapter implements IdempotencyStorePort {
                         STATUS_COMPLETED.equals(e.getStatus()),
                         e.getResponseStatus(),
                         e.getResponseBody(),
-                        e.getResponseContentType()));
+                        e.getResponseContentType(),
+                        e.getResponseHeaders()));
     }
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markCompleted(Long userId, String scope, String key, int status, String body, String contentType) {
+    public void markCompleted(Long userId, String scope, String key, int status, String body, String contentType,
+                              String headers) {
         repository.findByUserIdAndScopeAndIdemKey(userId, scope, key).ifPresent(e -> {
             e.setStatus(STATUS_COMPLETED);
             e.setResponseStatus(status);
             e.setResponseBody(body);
             e.setResponseContentType(contentType);
+            e.setResponseHeaders(headers);
         });
     }
 

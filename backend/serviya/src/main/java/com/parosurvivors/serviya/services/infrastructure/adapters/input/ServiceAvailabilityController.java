@@ -19,6 +19,7 @@ import com.parosurvivors.serviya.services.infrastructure.dto.form.CreateServiceA
 import com.parosurvivors.serviya.services.infrastructure.dto.form.UpdateServiceAvailabilityForm;
 import com.parosurvivors.serviya.services.infrastructure.dto.response.ServiceAvailabilityResponse;
 import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceAvailabilityWebMapper;
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 
 import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
@@ -34,6 +35,7 @@ public class ServiceAvailabilityController implements ServiceAvailabilityApi{
     
     @Override
     @PostMapping("/service/{serviceId}")
+    @Idempotent
     public ResponseEntity<ServiceAvailabilityResponse> create(@PathVariable Long serviceId, @Valid @RequestBody CreateServiceAvailabilityForm form) {
         ServiceAvailabilityResponse response = mapper.toResponse(
             serviceAvailabilityService.create(mapper.toCommand(form, serviceId))

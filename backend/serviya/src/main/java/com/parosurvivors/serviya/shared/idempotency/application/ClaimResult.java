@@ -14,5 +14,5 @@ public sealed interface ClaimResult {
 
     record InProgress() implements ClaimResult {}
 
-    record Replay(int status, String body, String contentType) implements ClaimResult {}
+    record Replay(int status, String body, String contentType, String headers) implements ClaimResult {}
 }

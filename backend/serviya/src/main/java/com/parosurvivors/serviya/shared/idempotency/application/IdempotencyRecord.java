@@ -8,5 +8,6 @@ public record IdempotencyRecord(
         boolean completed,
         Integer responseStatus,
         String responseBody,
-        String responseContentType) {
+        String responseContentType,
+        String responseHeaders) {
 }
