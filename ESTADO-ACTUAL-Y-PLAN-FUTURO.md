@@ -519,6 +519,26 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   en vez de disco local. Prerrequisito para réplicas/contenedores efímeros.
 - **M6 — Gestión de secretos sin defaults**: fail-fast si falta `JWT_SECRET`/`ENCRYPTION_KEY` en
   prod; perfiles Spring (`dev`/`prod`) que separen config de desarrollo (stacktraces, DEBUG, CORS).
+  - **Higiene de secretos — HECHO (2026-12-14):** (1) `.env.example` completo y con **solo placeholders**
+    (`dev`/`…-change-me-…`/vacíos) — se añadió `CHAT_MYSQL_PORT`; (2) **auditoría**: `.env` y el ACL
+    renderizado `infra/redis/acl/users.coord.acl` están **gitignored**, y ningún valor real de secreto
+    (`JWT_SECRET`, `ENCRYPTION_KEY`, `*_PASSWORD`, `NOTIFICATIONS_PAYLOAD_KEY`, …) aparece en archivos
+    versionados (lo único que coincidía era el placeholder `change-me`); (3) **generador** de secretos de
+    dev fuertes `infra/gen-dev-secrets.sh` (24 claves `openssl rand -hex 32` + par JWT EC P-256), que
+    satisface el guard B6 (≥32 chars, sin `dev-`/`change-me`/`default`/`example`). *Nota:* `ENCRYPTION_KEY`,
+    `JWT_SECRET` y `NOTIFICATIONS_*_KEY` son **passphrases** (la app deriva la clave AES-256 por SHA-256),
+    no claves base64 — por eso un string aleatorio fuerte basta. *Deuda menor:* el `.env` de dev tiene
+    `JWT_EXPIRATION_MS` (obsoleto) en vez de `JWT_ACCESS_TTL`; y el password admin de redis sigue en el
+    placeholder `change-me` en dev (interno, aceptable; regenerar con el script si se quiere endurecer).
+  - **Gestor de secretos de PROD (D-14 / Fase 7) — PENDIENTE (plan):** `.env` plano vale solo para dev
+    local. Para prod, externalizar a un gestor y **no** montar secretos como variables de entorno planas.
+    Opción recomendada por coste/encaje: **(a) Docker/Swarm/K8s secrets** (archivos en `/run/secrets`,
+    leídos por Spring con `spring.config.import=optional:file:/run/secrets/…` o `CONFIG_TREE`) si el
+    despliegue es contenedores; **(b) SOPS + age/GPG** para cifrar los `.env`/YAML **en el repo** si se
+    quiere GitOps; **(c) gestor de nube** (AWS Secrets Manager / GCP Secret Manager / Vault) para rotación
+    y auditoría. En los tres, `render-acl.sh` y `gen-dev-secrets.sh` siguen sirviendo para dev; en prod las
+    passphrases/llaves vienen del gestor. **Regla:** al extraer `identity-service` (Fase 8A), su
+    `JWT_PRIVATE_KEY` (único que firma) debe vivir en el gestor, no en `.env`.
 - **M25 — ⚙️ Herramienta de migraciones (Flyway).** Reemplazar `create_database.sql` (solo volumen
   limpio) + `ddl-auto: update` por **Flyway** con `ddl-auto: validate`: `V1__baseline.sql` derivado del
   SQL actual y cambios futuros como migraciones versionadas (`V2__`, …). Recomendado **Flyway** sobre
