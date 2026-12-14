@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.metrics.application.ports.input.ClientTagMetric
 import com.parosurvivors.serviya.shared.events.domain.ClientFeedbackRevertedEvent;
 import com.parosurvivors.serviya.shared.events.domain.ClientFeedbackSubmittedEvent;
 import com.parosurvivors.serviya.shared.events.domain.TagRef;
+import com.parosurvivors.serviya.shared.events.infrastructure.inbox.EventInbox;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -18,16 +19,21 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @RequiredArgsConstructor
 public class ClientTagMetricsEventListener {
 
+    private static final String CONSUMER = "client-tag-metrics";
+
     private final ClientTagMetricsServicePort clientTagMetricsServicePort;
+    private final EventInbox eventInbox;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackSubmitted(ClientFeedbackSubmittedEvent event) {
-        clientTagMetricsServicePort.incrementTags(event.clientId(), tagIds(event.tags()));
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> clientTagMetricsServicePort.incrementTags(event.clientId(), tagIds(event.tags())));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackReverted(ClientFeedbackRevertedEvent event) {
-        clientTagMetricsServicePort.decrementTags(event.clientId(), tagIds(event.tags()));
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> clientTagMetricsServicePort.decrementTags(event.clientId(), tagIds(event.tags())));
     }
 
     private List<Long> tagIds(List<TagRef> tags) {

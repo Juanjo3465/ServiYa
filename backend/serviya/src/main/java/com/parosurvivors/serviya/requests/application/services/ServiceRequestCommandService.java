@@ -14,6 +14,7 @@ import com.parosurvivors.serviya.services.api.dto.ServiceAvailabilitySnapshot;
 import com.parosurvivors.serviya.services.api.dto.ServiceSnapshot;
 import com.parosurvivors.serviya.shared.events.application.ChatEventPublisher;
 import com.parosurvivors.serviya.shared.events.application.ports.output.DomainEventPublisherPort;
+import com.parosurvivors.serviya.shared.events.domain.DomainEventIds;
 import com.parosurvivors.serviya.shared.events.domain.RequestCreatedEvent;
 import com.parosurvivors.serviya.shared.events.domain.RequestStatusChangedEvent;
 import com.parosurvivors.serviya.profiles.api.ProfileQueryApi;
@@ -77,7 +78,8 @@ public class ServiceRequestCommandService implements ServiceRequestCommandServic
         ServiceRequest saved = serviceRequestPersistencePort.save(serviceRequest);
         // Solicitud original: alimenta requests_sent (cliente) y requests_received (oferente).
         eventPublisher.publish(new RequestCreatedEvent(
-                saved.getId(), saved.getClientId(), saved.getOffererId(), saved.getServiceId()));
+                saved.getId(), saved.getClientId(), saved.getOffererId(), saved.getServiceId(),
+                DomainEventIds.newId()));
         // Evento de integracion para el chat: abre la conversacion REQUEST.
         chatEventPublisher.requestCreated(
                 saved.getId(), saved.getClientId(), saved.getOffererId(), saved.getServiceId(),
@@ -406,7 +408,8 @@ public class ServiceRequestCommandService implements ServiceRequestCommandServic
                 request.getOffererId(),
                 request.getServiceId(),
                 previous != null ? previous.name() : null,
-                request.getStatus() != null ? request.getStatus().name() : null));
+                request.getStatus() != null ? request.getStatus().name() : null,
+                DomainEventIds.newId()));
         chatEventPublisher.requestStatusChanged(
                 request.getId(),
                 request.getUpdatedBy(),

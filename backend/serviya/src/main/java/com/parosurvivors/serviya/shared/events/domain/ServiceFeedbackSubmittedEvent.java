@@ -20,5 +20,7 @@ public record ServiceFeedbackSubmittedEvent(
         Long clientId,
         Integer rating,
         boolean hasComment,
-        List<TagRef> tags) {
+        List<TagRef> tags,
+        /** Identidad única de ESTA ocurrencia del evento; clave de idempotencia del inbox de métricas. */
+        String eventId) {
 }

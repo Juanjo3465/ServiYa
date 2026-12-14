@@ -277,10 +277,14 @@ oferente/admin cableados a API. Ver §3.6 para lo arquitectónico y §4/§5 para
   único parcial (columna generada `VIRTUAL`) + `@Version` + retry ante `DataIntegrityViolationException`.
 - ~~**[ALTO] `@Scheduled` sin lock distribuido.**~~ **RESUELTO (B9)**: lock propio sobre `redis-coord`
   (ShedLock descartado, D-04; §6.6). Ya no bloquea el escalado horizontal.
-- **[MEDIO, ABIERTO] Eventos in-process sin outbox/idempotencia** → al pasar a broker, riesgo de doble
-  procesamiento (métricas infladas). *(Nota 2026-11-22: ya existe `DomainEventOutboxEntity` (outbox de
-  eventos de dominio, usado por la integración de chat); la idempotencia de los listeners de `metrics`
-  sigue pendiente.)*
+- ~~**[MEDIO] Eventos in-process sin outbox/idempotencia** → al pasar a broker, riesgo de doble
+  procesamiento (métricas infladas).~~ **RESUELTO (2026-12-13): inbox de idempotencia.** Tabla
+  `processed_events` con `UNIQUE(consumer, event_id)` + componente `EventInbox.runOnce(consumer, eventId,
+  acción)` (`REQUIRES_NEW`) que envuelve los 9 listeners AFTER_COMMIT de `metrics`; los servicios de
+  métricas pasaron de `REQUIRES_NEW` a `REQUIRED` para unirse a esa transacción (registro en el inbox +
+  escritura de métrica, atómicos). Cada evento de dominio lleva ahora `eventId` (UUID, `DomainEventIds`).
+  El listener de `RoleAssigned` no se tocó: su `initializeMetrics` ya es idempotente (find-or-create).
+  Deja los contadores seguros ante entrega at-least-once cuando estos eventos se muevan al broker.
 
 ### 3.3 Acoplamiento y cohesión (grafo de dependencias)
 
@@ -535,7 +539,8 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     targets de Prometheus siguen `up`. **Gotcha documentado y corregido en el gen script:**
     `REDIS_COORD_PASSWORD` (con el que conecta el backend) DEBE ser idéntica a
     `REDIS_SVC_SERVIYA_COORD_PASSWORD` (hash del usuario `svc-serviya-coord` en el ACL); (3) el 3.º
-    (mensajes de chat = 0) NO es cleanup: es el síntoma de **CHAT-1** (ver arriba), queda como deuda.
+    (mensajes de chat = 0) NO es cleanup: era el síntoma de **CHAT-1** (ver arriba), ya RESUELTO salvo
+    el backfill (el monolito ya declara los exchanges `serviya.requests`/`serviya.users` y publica).
   - **Gestor de secretos de PROD (D-14 / Fase 7) — PENDIENTE (plan):** `.env` plano vale solo para dev
     local. Para prod, externalizar a un gestor y **no** montar secretos como variables de entorno planas.
     Opción recomendada por coste/encaje: **(a) Docker/Swarm/K8s secrets** (archivos en `/run/secrets`,
@@ -1216,19 +1221,23 @@ de él; una opción pragmática es que sea el primer "núcleo" detrás del gatew
 > **ES256/JWKS** (DP-03, ver `guia-implementacion-auth.md`), exchanges `serviya.*`, Notificaciones como ejecutor puro).
 > **Implementado (2026-11-09) en `backend/chat-service/`, en Java 21 + Spring Boot** (no Python/FastAPI como decía la
 > guía: ver `backend/chat-service/docs/adr/0002`), con la fase 1 (MVP) completa y probada de punta a punta contra
-> infraestructura real; ruta `/api/chat/**` en el gateway (REST + WebSocket `/api/chat/v1/ws`, puerto 8000). CHAT-1 ya
-> está (el monolito publica los eventos); mientras falte el emisor ES256 real, se prueba con `backend/chat-service/dev/`
-> (emisor de tokens de desarrollo y productor stub de eventos).
+> infraestructura real; ruta `/api/chat/**` en el gateway (REST + WebSocket `/api/chat/v1/ws`, puerto 8000). CHAT-1
+> resuelto salvo el backfill (el monolito publica los eventos y ya declara sus exchanges, ver abajo); mientras falte
+> el emisor ES256 real, se prueba con `backend/chat-service/dev/` (emisor de tokens de desarrollo y productor stub de
+> eventos).
 > **Prerrequisitos que debemos aportar nosotros** (detalle en NOTAS.txt 2026-11-06, CHAT-1..4):
-> - **CHAT-1 [BLOQUEANTE para su MVP]:** el monolito debe **publicar al bus** eventos de dominio de
+> - **CHAT-1 [RESUELTO salvo backfill, 2026-12-13]:** el monolito publica al bus los eventos de dominio de
 >   `requests` (`service_request.created`, `status_changed` en cada transición) y de `users`
->   (`registered/updated/suspended/reactivated/deleted`), con `*_id` `BIGINT`, reutilizando el outbox
->   (M3). Hoy esos eventos **no salen del proceso** (son eventos Spring in-process). + backfill inicial.
->   **Confirmado empíricamente (2026-12-14, observabilidad):** el monolito solo publica a
->   `serviya.notifications`, NO a `serviya.requests`/`serviya.users`; por eso la métrica del chat
->   `chat_outbox_events_published_total{routing_key="chat.message.sent"}` queda en **0** (sin eventos
->   del bus no se crea ninguna conversación, así que no hay mensajes). No es bug de observabilidad: es
->   el síntoma de CHAT-1. La métrica se poblará sola cuando exista el publisher monolito→bus.
+>   (`registered/updated/suspended/reactivated/deleted`), con `*_id` `BIGINT`, vía el outbox (M3,
+>   `ChatEventPublisher` → `DomainEventOutbox`). **Corrección del diagnóstico del 2026-12-14:** el
+>   cableado de aplicación SÍ existía (los servicios ya llamaban a `ChatEventPublisher`); lo que faltaba
+>   era la **topología**: los exchanges `serviya.requests`/`serviya.users` solo los creaba el script
+>   manual `infra/rabbitmq/setup-topology.sh`, que NO está en `docker-compose`, así que en un arranque
+>   normal no existían → el relay publicaba a un exchange inexistente, el confirm fallaba y las filas se
+>   acumulaban en el outbox (por eso `chat_outbox_events_published_total{...message.sent}` quedaba en 0).
+>   **Arreglo:** el monolito ahora declara esos exchanges él mismo (`DomainEventMessagingConfig`, igual
+>   que `serviya.notifications`), así funcionan out-of-the-box. **PENDIENTE: backfill inicial** de
+>   usuarios/solicitudes ya existentes (decidir one-shot al arranque vs endpoint admin).
 > - **CHAT-2 [DEUDA]:** establecer un **sobre de eventos estándar** para todo ServiYa (hoy solo existe
 >   `notification.requested.v1`, con formato propio y cifrado). Encaja con el *schema registry* de §7.5.
 > - **CHAT-3 [frontend]:** cliente WebSocket (reconexión/backoff/sync/estados); no hay base hoy.

@@ -18,5 +18,7 @@ public record RequestStatusChangedEvent(
         Long offererId,
         Long serviceId,
         String previousStatus,
-        String newStatus) {
+        String newStatus,
+        /** Identidad única de ESTA ocurrencia del evento; clave de idempotencia del inbox de métricas. */
+        String eventId) {
 }

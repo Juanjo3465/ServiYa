@@ -11,5 +11,7 @@ public record RequestCreatedEvent(
         Long requestId,
         Long clientId,
         Long offererId,
-        Long serviceId) {
+        Long serviceId,
+        /** Identidad única de ESTA ocurrencia del evento; clave de idempotencia del inbox de métricas. */
+        String eventId) {
 }

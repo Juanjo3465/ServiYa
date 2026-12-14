@@ -13,6 +13,7 @@ import com.parosurvivors.serviya.feedback.domain.TagSentiment;
 import com.parosurvivors.serviya.requests.api.RequestLookupApi;
 import com.parosurvivors.serviya.requests.api.dto.RequestSnapshot;
 import com.parosurvivors.serviya.shared.events.application.ports.output.DomainEventPublisherPort;
+import com.parosurvivors.serviya.shared.events.domain.DomainEventIds;
 import com.parosurvivors.serviya.shared.events.domain.ServiceFeedbackRevertedEvent;
 import com.parosurvivors.serviya.shared.events.domain.ServiceFeedbackSubmittedEvent;
 import com.parosurvivors.serviya.shared.events.domain.TagRef;
@@ -85,7 +86,8 @@ public class ServiceFeedbackService implements ServiceFeedbackServicePort {
                 request.clientId(),
                 saved.getRating(),
                 saved.hasComment(),
-                resolveTagRefs(tagIds)));
+                resolveTagRefs(tagIds),
+                DomainEventIds.newId()));
     }
 
     @Override
@@ -113,7 +115,8 @@ public class ServiceFeedbackService implements ServiceFeedbackServicePort {
                 feedback.getClientId(),
                 feedback.getRating(),
                 feedback.hasComment(),
-                resolveTagRefs(tagIds)));
+                resolveTagRefs(tagIds),
+                DomainEventIds.newId()));
         return true;
     }
 
