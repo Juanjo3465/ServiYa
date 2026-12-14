@@ -2,6 +2,7 @@ package com.parosurvivors.serviya.config;
 
 import com.parosurvivors.serviya.profiles.api.ChatDirectoryBackfillApi;
 import com.parosurvivors.serviya.requests.api.RequestConversationBackfillApi;
+import com.parosurvivors.serviya.users.api.UserChatBackfillApi;
 import com.parosurvivors.serviya.shared.events.infrastructure.inbox.ProcessedEventEntity;
 import com.parosurvivors.serviya.shared.events.infrastructure.inbox.ProcessedEventRepository;
 import java.time.LocalDateTime;
@@ -34,6 +35,7 @@ public class ChatBackfillRunner implements ApplicationRunner {
     private static final String MARKER = "v1";
 
     private final ChatDirectoryBackfillApi directoryBackfill;
+    private final UserChatBackfillApi suspensionBackfill;
     private final RequestConversationBackfillApi conversationBackfill;
     private final ProcessedEventRepository marker;
 
@@ -51,6 +53,8 @@ public class ChatBackfillRunner implements ApplicationRunner {
             return;
         }
         int profiles = directoryBackfill.backfillChatDirectory();
+        // Después del directorio (que deja los perfiles ACTIVE): corrige a los baneados.
+        int suspended = suspensionBackfill.backfillChatSuspensions();
         int requests = conversationBackfill.backfillChatConversations();
 
         ProcessedEventEntity row = new ProcessedEventEntity();
@@ -59,7 +63,8 @@ public class ChatBackfillRunner implements ApplicationRunner {
         row.setProcessedAt(LocalDateTime.now());
         marker.save(row);
 
-        log.info("Backfill de chat (CHAT-1) completado: {} perfiles -> user.updated, {} solicitudes -> "
-                + "service_request.created (encolados en el outbox)", profiles, requests);
+        log.info("Backfill de chat (CHAT-1) completado: {} perfiles -> user.updated, {} baneados -> "
+                + "user.suspended, {} solicitudes -> service_request.created (encolados en el outbox)",
+                profiles, suspended, requests);
     }
 }

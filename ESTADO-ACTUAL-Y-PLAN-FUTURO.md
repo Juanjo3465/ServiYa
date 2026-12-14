@@ -1241,10 +1241,9 @@ de él; una opción pragmática es que sea el primer "núcleo" detrás del gatew
 >   llamando solo a sus `api`) reemite al arrancar, una sola vez (marcador en `processed_events`), el
 >   estado actual: perfiles → `user.updated` (`ChatDirectoryBackfillApi`, upsert del directorio) y
 >   solicitudes → `service_request.created` con su estado (`RequestConversationBackfillApi`, abre la
->   conversación). Idempotente en el chat (upsert por userId / conversación por solicitud); desactivable
->   con `CHAT_BACKFILL_ENABLED=false`. **Follow-up menor:** no se re-emite el estado de BANEO de usuarios
->   ya baneados (el chat los vería activos hasta un nuevo evento de ban); es barato de añadir si se ve
->   necesario.
+>   conversación) y usuarios baneados → `user.suspended` (`UserChatBackfillApi`, tras el directorio, que
+>   deja los perfiles ACTIVE, para corregir a los baneados). Idempotente en el chat (upsert por userId /
+>   conversación por solicitud / suspensión por userId); desactivable con `CHAT_BACKFILL_ENABLED=false`.
 > - **CHAT-2 [DEUDA]:** establecer un **sobre de eventos estándar** para todo ServiYa (hoy solo existe
 >   `notification.requested.v1`, con formato propio y cifrado). Encaja con el *schema registry* de §7.5.
 > - **CHAT-3 [frontend]:** cliente WebSocket (reconexión/backoff/sync/estados); no hay base hoy.
