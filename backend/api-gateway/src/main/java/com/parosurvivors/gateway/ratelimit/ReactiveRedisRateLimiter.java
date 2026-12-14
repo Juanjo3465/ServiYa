@@ -77,7 +77,12 @@ public class ReactiveRedisRateLimiter {
         }
         List<String> args = List.of(Long.toString(apiDefaultCapacity),
                 Double.toString(apiDefaultRefillPerSecond), "1");
-        return run(API_DEFAULT, TOKEN_BUCKET, key(subjectType, subjectId, API_DEFAULT), args, true);
+        return run(API_DEFAULT, TOKEN_BUCKET, key(subjectType, subjectId, API_DEFAULT), args, true, apiDefaultCapacity);
+    }
+
+    /** Capacidad (ráfaga) del techo global: el umbral del throttling se expresa como fracción de ella. */
+    public long apiDefaultCapacity() {
+        return apiDefaultCapacity;
     }
 
     /**
@@ -91,15 +96,15 @@ public class ReactiveRedisRateLimiter {
         }
         List<String> args = List.of(Long.toString(capacity), Long.toString(windowMs), "1",
                 UUID.randomUUID().toString());
-        return run(policy, SLIDING_WINDOW, key(subjectType, subjectId, policy), args, failOpen);
+        return run(policy, SLIDING_WINDOW, key(subjectType, subjectId, policy), args, failOpen, capacity);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     private Mono<RateLimitDecision> run(String policy, RedisScript<List> script, String key,
-                                        List<String> args, boolean failOpen) {
+                                        List<String> args, boolean failOpen, long capacity) {
         return Mono.defer(() -> redis.execute(script, List.of(key), args).next())
                 .transformDeferred(CircuitBreakerOperator.of(breaker))
-                .map(result -> toDecision(policy, result))
+                .map(result -> toDecision(policy, result, capacity))
                 .onErrorResume(ex -> {
                     count(policy, ex instanceof CallNotPermittedException ? "breaker-open" : "error");
                     log.warn("Rate limit '{}' sin redis-coord ({}); fail-{}", policy,
@@ -110,14 +115,15 @@ public class ReactiveRedisRateLimiter {
                 });
     }
 
-    private RateLimitDecision toDecision(String policy, List<?> result) {
+    private RateLimitDecision toDecision(String policy, List<?> result, long capacity) {
         boolean allowed = !result.isEmpty() && asLong(result.get(0)) == 1L;
+        long remaining = result.size() > 1 ? Math.max(0L, asLong(result.get(1))) : RateLimitDecision.UNKNOWN;
         long retryMs = result.size() > 2 ? asLong(result.get(2)) : 0L;
         count(policy, allowed ? "allowed" : "rejected");
         if (allowed) {
-            return RateLimitDecision.allow();
+            return RateLimitDecision.allow(remaining, capacity);
         }
-        return RateLimitDecision.rejected(Math.max(1L, (long) Math.ceil(retryMs / 1000.0)));
+        return RateLimitDecision.rejected(Math.max(1L, (long) Math.ceil(retryMs / 1000.0)), capacity);
     }
 
     private static long asLong(Object value) {

@@ -46,7 +46,8 @@ class AuthRateLimitWebFilterTest {
     }
 
     private AuthRateLimitWebFilter filter() {
-        return new AuthRateLimitWebFilter(rateLimiter, properties, new GatewayErrorWriter(new ObjectMapper(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
+        return new AuthRateLimitWebFilter(rateLimiter, properties, new GatewayErrorWriter(new ObjectMapper(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry()),
+                new com.parosurvivors.gateway.edge.ClientIpResolver(java.util.List.of("127.0.0.0/8")));
     }
 
     @Test

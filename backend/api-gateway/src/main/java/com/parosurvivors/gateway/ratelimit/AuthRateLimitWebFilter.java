@@ -1,5 +1,6 @@
 package com.parosurvivors.gateway.ratelimit;
 
+import com.parosurvivors.gateway.edge.ClientIpResolver;
 import com.parosurvivors.gateway.error.GatewayErrorCode;
 import com.parosurvivors.gateway.error.GatewayErrorWriter;
 import com.parosurvivors.gateway.ratelimit.GatewayRateLimitProperties.SlidingPolicy;
@@ -38,13 +39,16 @@ public class AuthRateLimitWebFilter implements WebFilter {
     private final ReactiveRedisRateLimiter rateLimiter;
     private final GatewayRateLimitProperties properties;
     private final GatewayErrorWriter errorWriter;
+    private final ClientIpResolver ipResolver;
 
     public AuthRateLimitWebFilter(ReactiveRedisRateLimiter rateLimiter,
                                   GatewayRateLimitProperties properties,
-                                  GatewayErrorWriter errorWriter) {
+                                  GatewayErrorWriter errorWriter,
+                                  ClientIpResolver ipResolver) {
         this.rateLimiter = rateLimiter;
         this.properties = properties;
         this.errorWriter = errorWriter;
+        this.ipResolver = ipResolver;
     }
 
     @Override
@@ -57,7 +61,7 @@ public class AuthRateLimitWebFilter implements WebFilter {
         if (policy == null || policy.getWindow() == null) {
             return chain.filter(exchange); // política no configurada: no bloquear
         }
-        return rateLimiter.tryConsumeSliding(policyName, "ip", clientIp(exchange),
+        return rateLimiter.tryConsumeSliding(policyName, "ip", ipResolver.resolve(exchange),
                         policy.getCapacity(), policy.getWindow().toMillis(), policy.isFailOpen())
                 .flatMap(decision -> decision.allowed() ? chain.filter(exchange) : reject(exchange, decision));
     }
@@ -67,12 +71,5 @@ public class AuthRateLimitWebFilter implements WebFilter {
                 .set(HttpHeaders.RETRY_AFTER, Long.toString(decision.retryAfterSeconds()));
         return errorWriter.write(exchange, HttpStatus.TOO_MANY_REQUESTS, GatewayErrorCode.RATE_LIMITED,
                 "Has superado el límite de intentos; reinténtalo más tarde.", null);
-    }
-
-    private static String clientIp(ServerWebExchange exchange) {
-        var remote = exchange.getRequest().getRemoteAddress();
-        return (remote != null && remote.getAddress() != null)
-                ? remote.getAddress().getHostAddress()
-                : "unknown";
     }
 }

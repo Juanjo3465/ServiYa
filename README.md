@@ -8,6 +8,11 @@ microservicios definida en [`ESTADO-ACTUAL-Y-PLAN-FUTURO.md`](ESTADO-ACTUAL-Y-PL
 > [`documents/software-architecture/microservicios/notifications-service.md`](documents/software-architecture/microservicios/notifications-service.md).
 > Este README es la versión explicada para leer de corrido.
 >
+> **API gateway — WAF, throttling and reliability:** the gateway now includes a WAF with IP auto-ban,
+> throttling integrated with the `api-default` rate limit, and per-service circuit breakers with
+> timeouts, bounded retry and a 503 fallback. See
+> [`documents/software-architecture/gateway-waf-throttling-reliability.md`](documents/software-architecture/gateway-waf-throttling-reliability.md).
+>
 > **Lab 04 — Security (2026-II):** this repository also implements the **Secure Channel**
 > pattern at the edge. See [Lab 04 — Security: Secure Channel](#lab-04--security-secure-channel-2026-ii)
 > at the end of this document, and the captured evidence in

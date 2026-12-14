@@ -29,6 +29,18 @@ services:
       REDIS_COORD_PORT: ${REDIS_COORD_PORT:-6379}
       REDIS_COORD_USER: svc-gateway-coord
       REDIS_COORD_PASSWORD: ${REDIS_SVC_GATEWAY_COORD_PASSWORD:-}
+      # Borde: IP real del cliente detrás del nginx del frontend (X-Real-IP solo desde estos rangos).
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8}
+      # WAF integrado (BLOCK | DETECT) + auto-baneo por reincidencia (estado en redis-coord, claves rl:*).
+      WAF_MODE: ${WAF_MODE:-BLOCK}
+      WAF_AUTO_BAN_STRIKES: ${WAF_AUTO_BAN_STRIKES:-5}
+      WAF_AUTO_BAN_DURATION: ${WAF_AUTO_BAN_DURATION:-15m}
+      # Throttling sobre el balde api-default: frena por debajo del 25 % de tokens, 429 al vaciarse.
+      THROTTLE_ENABLED: ${THROTTLE_ENABLED:-true}
+      THROTTLE_MAX_DELAY: ${THROTTLE_MAX_DELAY:-1500ms}
+      # Reliability: time limiter por servicio de destino (circuit breaker + fallback 503).
+      GATEWAY_TIMEOUT_MONOLITH: ${GATEWAY_TIMEOUT_MONOLITH:-20s}
+      GATEWAY_TIMEOUT_DEFAULT: ${GATEWAY_TIMEOUT_DEFAULT:-5s}
     depends_on:
       - backend
       - notifications-service

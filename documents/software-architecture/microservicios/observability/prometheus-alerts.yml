@@ -75,3 +75,65 @@ groups:
         annotations:
           summary: "401 spike at the gateway"
           description: ">5 401/s for 5m. Mass invalid/expired tokens or a misconfigured client."
+
+  # ------------------------------------------------------------------------------------------------------
+  # Edge protection (WAF + throttling) and reliability (circuit breakers). See
+  # documents/software-architecture/gateway-waf-throttling-reliability.md
+  # ------------------------------------------------------------------------------------------------------
+  - name: serviya-edge-protection
+    rules:
+      # --- Attack in progress: sustained WAF blocks (scanner, injection campaign). ---
+      - alert: WafBlockSpike
+        expr: sum(rate(gateway_waf_match_total{action="block"}[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "WAF blocking >1 req/s at the gateway"
+          description: "Sustained WAF blocks for 5m. Check gateway logs ('WAF BLOCK') for rule/category/ip."
+
+      # --- WAF in DETECT mode is matching: tune before switching to BLOCK (possible false positives). ---
+      - alert: WafDetectMatches
+        expr: sum by (rule) (increase(gateway_waf_match_total{action="detect"}[1h])) > 0
+        for: 0m
+        labels: { severity: info }
+        annotations:
+          summary: "WAF (DETECT mode) matched rule {{ $labels.rule }}"
+          description: "Review the samples in the logs: real attack or false positive to exclude."
+
+      # --- Repeat offenders banned (auto-ban). ---
+      - alert: WafIpBanned
+        expr: increase(gateway_waf_ban_total{result="banned"}[10m]) > 0
+        for: 0m
+        labels: { severity: info }
+        annotations:
+          summary: "WAF auto-banned {{ $value }} IP(s) in 10m"
+          description: "Repeat offenders blocked for serviya.waf.auto-ban.duration. Keys rl:v1:{ip:*}:waf-ban in redis-coord."
+
+      # --- Throttling queue full ⇒ load shedding (429 without waiting): the gateway is saturated. ---
+      - alert: ThrottleLoadShedding
+        expr: sum(rate(gateway_throttle_decision_total{result="shed"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Throttling is shedding load"
+          description: "More than max-concurrent-delayed requests were waiting; new ones get 429 immediately."
+
+  - name: serviya-reliability
+    rules:
+      # --- A downstream service's breaker is OPEN: the gateway is failing fast with 503. ---
+      - alert: GatewayCircuitBreakerOpen
+        expr: max by (name) (resilience4j_circuitbreaker_state{state=~"open|forced_open"}) == 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Circuit breaker {{ $labels.name }} is OPEN"
+          description: "The gateway answers 503 SERVICE_UNAVAILABLE for {{ $labels.name }} without calling it. Check that service."
+
+      # --- Degraded responses (fallback) even with the breaker closed: timeouts / connection errors. ---
+      - alert: GatewayFallbackRate
+        expr: sum by (service, cause) (rate(gateway_fallback_total[5m])) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Fallbacks for {{ $labels.service }} ({{ $labels.cause }})"
+          description: ">0.5 degraded responses/s for 5m. Slow or unstable service."
