@@ -596,10 +596,17 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   ${FLYWAY_ENABLED:false}` + `baseline-on-migrate`. **Default = runtime intacto** (dev sigue con initdb +
   `update`); activación prod: `FLYWAY_ENABLED=true DDL_AUTO=validate`. Verificado: V1 **aplica limpio en
   MySQL 8.4** (schema desechable → 36 tablas, orden de FKs OK), compile + context-load (Flyway off en H2) +
-  ArchUnit verdes. **Falta para cerrar:** (1) boot en vivo con `FLYWAY_ENABLED=true DDL_AUTO=validate` (muy
-  probable OK: V1≡esquema vivo≡entidades); (2) decisión de hacerlo default y retirar el DDL del initdb
-  (`01_create_database.sql` pasaría a solo-seeds o a `V2__seed` dev), cerrando el doble mecanismo. Con esto
+  ArchUnit verdes. **VERIFICADO (end-to-end, 2026-12-14):** además del replay limpio de V1, un
+  `SchemaValidationIT` (`@DataJpaTest` + `ddl-auto=validate`, gated `-Dschema.validate.it=true`) apuntado a un
+  schema desechable **construido por V1** cargó el contexto en verde → **todas las entidades pasan `validate`
+  contra el esquema que produce la baseline**. Es la garantía de volumen limpio (fresh volume + Flyway V1 +
+  validate arranca sin tocar nada). Activación probada: `FLYWAY_ENABLED=true DDL_AUTO=validate`. Con esto
   **B10** (columnas `version` fuera del SQL base) queda capturado en V1.
+  **Único pendiente = cutover ops (no es gap de código):** hacer Flyway el default y retirar el DDL del initdb
+  (`01_create_database.sql` → solo-seeds o `V2__seed` dev), para eliminar el doble mecanismo. Requiere ventana
+  de **volumen limpio** y, si se flipea `flyway.enabled=true` por defecto, desactivar Flyway en los bloques
+  `@SpringBootTest` sobre H2. Se dejó env-driven (default off) a propósito para no cambiar el bootstrap de dev
+  sin esa ventana.
 - **M24 — ⚙️ Estrategia de pruebas (red de seguridad de la migración).** Prerrequisito real del
   estrangulamiento: sin tests que fijen el comportamiento, refactorizar fronteras y partir servicios es
   a ciegas. Incluye: **(a)** tests de **integración con Testcontainers** (MySQL real) por módulo/flujo;
