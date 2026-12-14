@@ -1,0 +1,45 @@
+### scaling drill: notifications-service 2 -> 4 -> 2
+### started at 2026-12-08T16:55:20-05:00
+
+== before ==
+NAME                    READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS              IMAGES                                 SELECTOR
+notifications-service   2/2     2            2           18m   notifications-service   serviya-notifications-service:latest   app=notifications-service
+NAME                                     READY   STATUS    RESTARTS   AGE   IP            NODE       NOMINATED NODE   READINESS GATES
+notifications-service-77d5cf7494-hfkrb   1/1     Running   0          41s   10.244.0.22   minikube   <none>           <none>
+notifications-service-77d5cf7494-q6p97   1/1     Running   0          15m   10.244.0.15   minikube   <none>           <none>
+NAME                          ADDRESSTYPE   PORTS   ENDPOINTS                 AGE
+notifications-service-lttxq   IPv4          8082    10.244.0.15,10.244.0.22   18m
+
+== scale to 4 at 2026-12-08T16:55:20-05:00 ==
+deployment.apps/notifications-service scaled
+Waiting for deployment "notifications-service" rollout to finish: 2 of 4 updated replicas are available...
+Waiting for deployment "notifications-service" rollout to finish: 3 of 4 updated replicas are available...
+deployment "notifications-service" successfully rolled out
+ready in 32 s
+readyReplicas=4
+NAME                    READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS              IMAGES                                 SELECTOR
+notifications-service   4/4     4            4           19m   notifications-service   serviya-notifications-service:latest   app=notifications-service
+NAME                                     READY   STATUS    RESTARTS   AGE   IP            NODE       NOMINATED NODE   READINESS GATES
+notifications-service-77d5cf7494-bc5mw   1/1     Running   0          32s   10.244.0.23   minikube   <none>           <none>
+notifications-service-77d5cf7494-bw8pl   1/1     Running   0          32s   10.244.0.24   minikube   <none>           <none>
+notifications-service-77d5cf7494-hfkrb   1/1     Running   0          74s   10.244.0.22   minikube   <none>           <none>
+notifications-service-77d5cf7494-q6p97   1/1     Running   0          15m   10.244.0.15   minikube   <none>           <none>
+NAME                          ADDRESSTYPE   PORTS   ENDPOINTS                                         AGE
+notifications-service-lttxq   IPv4          8082    10.244.0.15,10.244.0.22,10.244.0.23 + 1 more...   19m
+
+== restore to 2 at 2026-12-08T16:55:53-05:00 ==
+deployment.apps/notifications-service scaled
+deployment "notifications-service" successfully rolled out
+restored in 1 s
+readyReplicas=2
+NAME                    READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS              IMAGES                                 SELECTOR
+notifications-service   2/2     2            2           19m   notifications-service   serviya-notifications-service:latest   app=notifications-service
+NAME                                     READY   STATUS        RESTARTS   AGE   IP            NODE       NOMINATED NODE   READINESS GATES
+notifications-service-77d5cf7494-bc5mw   1/1     Terminating   0          33s   10.244.0.23   minikube   <none>           <none>
+notifications-service-77d5cf7494-bw8pl   1/1     Terminating   0          33s   10.244.0.24   minikube   <none>           <none>
+notifications-service-77d5cf7494-hfkrb   1/1     Running       0          75s   10.244.0.22   minikube   <none>           <none>
+notifications-service-77d5cf7494-q6p97   1/1     Running       0          15m   10.244.0.15   minikube   <none>           <none>
+NAME                          ADDRESSTYPE   PORTS   ENDPOINTS                 AGE
+notifications-service-lttxq   IPv4          8082    10.244.0.15,10.244.0.22   19m
+
+### log: documents/software-architecture/labs/Lab6/evidence/raw/scaling-20261208-165520.log

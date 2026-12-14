@@ -1,0 +1,77 @@
+# Prometheus alert rules for edge security (T6.3, Phase 6).
+#
+# They are AUTHORED now; they are deployed with the observability stack in Phase 7 (staging). Mount this file
+# in Prometheus via `rule_files:` and point the scrape at the management ports (9090, NOT published):
+#   - gateway  :9090/actuator/prometheus
+#   - monolith :9090/actuator/prometheus
+#   - notif    :9090/actuator/prometheus
+#
+# Metric names = Micrometer→Prometheus convention (dots become '_', counters carry '_total',
+# Timers expose _count/_sum/_max in seconds). Adjust the thresholds with real staging data.
+groups:
+  - name: serviya-auth-edge
+    rules:
+      # --- Refresh token theft: ANY detected reuse is a sign of theft (revoked family). Page. ---
+      - alert: RefreshTokenReuseDetected
+        expr: increase(security_audit_event_total{type="REFRESH_REUSE_DETECTED"}[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Refresh token reuse detected (possible theft)"
+          description: "{{ $value }} reuse(s) in 5m. The family was revoked (Phase 2A); investigate the account."
+
+      # --- Brute force / credential stuffing: LOGIN_FAILURE spike. ---
+      - alert: LoginFailureSpike
+        expr: sum(rate(security_audit_event_total{type="LOGIN_FAILURE"}[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "High login failure rate"
+          description: ">1 failure/s sustained for 10m. Possible brute force despite the gateway rate limit."
+
+      # --- min_iat in fail-open: redis-coord down/slow ⇒ immediate revocation is NOT being applied. ---
+      - alert: MinIatFailOpen
+        expr: sum(rate(gateway_min_iat_check_total{result=~"error|breaker-open"}[5m])) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "min_iat check in fail-open (redis-coord)"
+          description: "The gateway lets traffic through without verifying min_iat (result={{ $labels.result }}). Exposure window = access-ttl. Check redis-coord."
+
+      # --- redis-coord breaker OPEN at the gateway (0=closed,1=open,2=half_open). ---
+      - alert: RedisCoordBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="redis-coord",state="open"} == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord circuit breaker OPEN"
+          description: "redis-coord is failing; the gateway cuts queries (min_iat fail-open, rate limit in its failure mode)."
+
+      # --- Unreachable JWKS / mass invalid tokens: spike of decode errors at the gateway. ---
+      - alert: JwtDecodeErrorSpike
+        expr: sum(rate(gateway_jwt_decode_total{result="error"}[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Spike of JWT decoding errors at the gateway"
+          description: ">1 error/s for 5m. Mass invalid signature/iss/aud or unreachable monolith JWKS."
+
+      # --- High min_iat check latency (average of the last 5m): redis-coord degraded. ---
+      - alert: MinIatLatencyHigh
+        expr: >
+          sum(rate(gateway_min_iat_latency_seconds_sum[5m]))
+          / sum(rate(gateway_min_iat_latency_seconds_count[5m])) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Average min_iat latency > 100ms"
+          description: "The min_iat check (hot path of ALL authenticated traffic) is slow; redis-coord degraded."
+
+      # --- 401 wall at the edge: mass broken/expired tokens or a misconfigured client. ---
+      - alert: GatewayAuthErrorSpike
+        expr: sum(rate(gateway_auth_error_total{status="401"}[5m])) > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "401 spike at the gateway"
+          description: ">5 401/s for 5m. Mass invalid/expired tokens or a misconfigured client."

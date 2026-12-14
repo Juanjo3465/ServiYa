@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  labels: { app: gateway }
+spec:
+  # Lab 06 Part A asks for ClusterIP or NodePort; NodePort gives the demo a
+  # stable external endpoint: http://$(minikube ip):30080
+  type: NodePort
+  # Only the active role is in the endpoints. Promotion is a selector patch;
+  # the spare pod is already Running/Ready before that.
+  selector:
+    app: gateway
+    role: active
+  ports:
+    - { name: http, port: 8080, targetPort: 8080, nodePort: 30080 }
