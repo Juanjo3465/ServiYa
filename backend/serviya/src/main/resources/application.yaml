@@ -208,6 +208,11 @@ serviya:
       poll-interval-ms: ${EVENTS_OUTBOX_POLL_MS:1000}
       batch-size: 100
       confirm-timeout-ms: 5000
+  # Backfill one-shot de CHAT-1: al arrancar reemite perfiles/solicitudes existentes al bus (ver
+  # ChatBackfillRunner). Corre una sola vez (marcador en processed_events). Desactivable por entorno.
+  chat:
+    backfill:
+      enabled: ${CHAT_BACKFILL_ENABLED:true}
   # Por entorno: dev http://localhost:5173/reset-password | docker http://localhost:8081/reset-password
   frontend:
     reset-url: ${FRONTEND_RESET_URL:http://localhost:5173/reset-password}

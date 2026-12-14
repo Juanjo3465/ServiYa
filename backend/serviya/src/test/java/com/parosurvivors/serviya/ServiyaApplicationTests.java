@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
         "NOTIFICATIONS_PAYLOAD_KEY=serviya-test-payload-key-0123456789abcdef-strong",
         "serviya.notifications.outbox.relay-enabled=false",
         "serviya.events.outbox.relay-enabled=false",
+        "serviya.chat.backfill.enabled=false",
         "spring.datasource.url=jdbc:h2:mem:testdb;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.datasource.username=sa",

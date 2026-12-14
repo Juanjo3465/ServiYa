@@ -539,8 +539,8 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     targets de Prometheus siguen `up`. **Gotcha documentado y corregido en el gen script:**
     `REDIS_COORD_PASSWORD` (con el que conecta el backend) DEBE ser idéntica a
     `REDIS_SVC_SERVIYA_COORD_PASSWORD` (hash del usuario `svc-serviya-coord` en el ACL); (3) el 3.º
-    (mensajes de chat = 0) NO es cleanup: era el síntoma de **CHAT-1** (ver arriba), ya RESUELTO salvo
-    el backfill (el monolito ya declara los exchanges `serviya.requests`/`serviya.users` y publica).
+    (mensajes de chat = 0) NO es cleanup: era el síntoma de **CHAT-1** (ver arriba), ya RESUELTO: el
+    monolito declara los exchanges `serviya.requests`/`serviya.users`, publica y hace backfill inicial.
   - **Gestor de secretos de PROD (D-14 / Fase 7) — PENDIENTE (plan):** `.env` plano vale solo para dev
     local. Para prod, externalizar a un gestor y **no** montar secretos como variables de entorno planas.
     Opción recomendada por coste/encaje: **(a) Docker/Swarm/K8s secrets** (archivos en `/run/secrets`,
@@ -1222,7 +1222,7 @@ de él; una opción pragmática es que sea el primer "núcleo" detrás del gatew
 > **Implementado (2026-11-09) en `backend/chat-service/`, en Java 21 + Spring Boot** (no Python/FastAPI como decía la
 > guía: ver `backend/chat-service/docs/adr/0002`), con la fase 1 (MVP) completa y probada de punta a punta contra
 > infraestructura real; ruta `/api/chat/**` en el gateway (REST + WebSocket `/api/chat/v1/ws`, puerto 8000). CHAT-1
-> resuelto salvo el backfill (el monolito publica los eventos y ya declara sus exchanges, ver abajo); mientras falte
+> resuelto (el monolito publica los eventos, declara sus exchanges y hace backfill inicial, ver abajo); mientras falte
 > el emisor ES256 real, se prueba con `backend/chat-service/dev/` (emisor de tokens de desarrollo y productor stub de
 > eventos).
 > **Prerrequisitos que debemos aportar nosotros** (detalle en NOTAS.txt 2026-11-06, CHAT-1..4):
@@ -1236,8 +1236,15 @@ de él; una opción pragmática es que sea el primer "núcleo" detrás del gatew
 >   normal no existían → el relay publicaba a un exchange inexistente, el confirm fallaba y las filas se
 >   acumulaban en el outbox (por eso `chat_outbox_events_published_total{...message.sent}` quedaba en 0).
 >   **Arreglo:** el monolito ahora declara esos exchanges él mismo (`DomainEventMessagingConfig`, igual
->   que `serviya.notifications`), así funcionan out-of-the-box. **PENDIENTE: backfill inicial** de
->   usuarios/solicitudes ya existentes (decidir one-shot al arranque vs endpoint admin).
+>   que `serviya.notifications`), así funcionan out-of-the-box. **Backfill inicial HECHO (2026-12-13):**
+>   `ChatBackfillRunner` (en `config`, la raíz de composición, único punto autorizado a orquestar módulos,
+>   llamando solo a sus `api`) reemite al arrancar, una sola vez (marcador en `processed_events`), el
+>   estado actual: perfiles → `user.updated` (`ChatDirectoryBackfillApi`, upsert del directorio) y
+>   solicitudes → `service_request.created` con su estado (`RequestConversationBackfillApi`, abre la
+>   conversación). Idempotente en el chat (upsert por userId / conversación por solicitud); desactivable
+>   con `CHAT_BACKFILL_ENABLED=false`. **Follow-up menor:** no se re-emite el estado de BANEO de usuarios
+>   ya baneados (el chat los vería activos hasta un nuevo evento de ban); es barato de añadir si se ve
+>   necesario.
 > - **CHAT-2 [DEUDA]:** establecer un **sobre de eventos estándar** para todo ServiYa (hoy solo existe
 >   `notification.requested.v1`, con formato propio y cifrado). Encaja con el *schema registry* de §7.5.
 > - **CHAT-3 [frontend]:** cliente WebSocket (reconexión/backoff/sync/estados); no hay base hoy.

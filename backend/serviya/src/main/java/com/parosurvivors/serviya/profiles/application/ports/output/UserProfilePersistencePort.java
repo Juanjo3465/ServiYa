@@ -12,5 +12,7 @@ public interface UserProfilePersistencePort {
     Optional<UserProfile> findById(Long id);
     Optional<UserProfile> findByUserId(Long userId);
     List<UserProfile> findByUserIdIn(Collection<Long> userIds);
+    /** Todos los perfiles. Lo usa el backfill del directorio del chat (CHAT-1, one-shot). */
+    List<UserProfile> findAll();
     List<Long> findUserIdsByFullName(String nameFragment);
 }
