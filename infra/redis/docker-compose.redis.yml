@@ -4,7 +4,7 @@
 # Antes del primer arranque: generar el ACL →  (cd infra/redis/acl && ./render-acl.sh users.coord.acl.tpl users.coord.acl)
 services:
   redis-coord:
-    image: redis:8.2-alpine          # D-02: fijar el patch exacto parcheado antes de producción
+    image: redis:8.2.10-alpine       # D-02: patch exacto fijado (BK-15)
     container_name: serviya-redis-coord
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     # OJO: las rutas son relativas al directorio del proyecto (la RAÍZ del repo, por ser el primer -f),
@@ -42,6 +42,11 @@ services:
       REDIS_ADDR: redis://redis-coord:6379
       REDIS_USER: monitor
       REDIS_PASSWORD: ${REDIS_MONITOR_PASSWORD}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9121/metrics"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
     mem_limit: 128m
     restart: unless-stopped
     read_only: true
@@ -52,7 +57,7 @@ services:
   # Instancia de caché efímera (Fase 6, D-01 / D-12 / D-13): allkeys-lfu, sin persistencia, tmpfs /data.
   # Antes del primer arranque: generar su ACL → (cd infra/redis/acl && ./render-acl.sh users.cache.acl.tpl users.cache.acl)
   redis-cache:
-    image: redis:8.2-alpine
+    image: redis:8.2.10-alpine       # D-02: patch exacto fijado (BK-15)
     container_name: serviya-redis-cache
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
@@ -84,6 +89,11 @@ services:
       REDIS_ADDR: redis://redis-cache:6379
       REDIS_USER: monitor
       REDIS_PASSWORD: ${REDIS_MONITOR_PASSWORD}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9121/metrics"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
     mem_limit: 128m
     restart: unless-stopped
     read_only: true

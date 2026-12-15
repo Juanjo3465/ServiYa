@@ -8,6 +8,8 @@ import com.parosurvivors.gateway.error.GatewayAuthenticationEntryPoint;
 import com.parosurvivors.gateway.error.GatewayErrorWriter;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,12 +68,13 @@ public class GatewaySecurityConfig {
     }
 
     /**
-     * Circuit breaker de {@code redis-coord} para el chequeo de {@code min_iat}: abre rápido ante fallos
-     * (5 llamadas, &gt;50% error) y se mantiene abierto 5 s antes de tantear media-apertura, de modo que un
-     * {@code redis-coord} caído se corta al instante en el hot-path en vez de pagar el timeout por request.
+     * Circuit breaker de {@code redis-coord} para el chequeo de {@code min_iat} y rate limiting: abre rápido
+     * ante fallos (5 llamadas, &gt;50% error) y se mantiene abierto 5 s antes de tantear media-apertura.
+     * Se crea vía {@link CircuitBreakerRegistry} enlazado a Micrometer ({@link TaggedCircuitBreakerMetrics},
+     * BK-03) para exponer {@code resilience4j_circuitbreaker_state{name="redis-coord",...}} a Prometheus.
      */
     @Bean
-    public CircuitBreaker redisCoordCircuitBreaker() {
+    public CircuitBreakerRegistry redisCoordCircuitBreakerRegistry(MeterRegistry meters) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
                 .slidingWindowSize(10)
@@ -79,7 +82,14 @@ public class GatewaySecurityConfig {
                 .failureRateThreshold(50f)
                 .waitDurationInOpenState(Duration.ofSeconds(5))
                 .build();
-        return CircuitBreaker.of("redis-coord", config);
+        CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(config);
+        TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(registry).bindTo(meters);
+        return registry;
+    }
+
+    @Bean
+    public CircuitBreaker redisCoordCircuitBreaker(CircuitBreakerRegistry redisCoordCircuitBreakerRegistry) {
+        return redisCoordCircuitBreakerRegistry.circuitBreaker("redis-coord");
     }
 
     /**

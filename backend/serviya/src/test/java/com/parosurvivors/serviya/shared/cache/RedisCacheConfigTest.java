@@ -42,7 +42,7 @@ class RedisCacheConfigTest {
 
     @Container
     static final GenericContainer<?> REDIS =
-            new GenericContainer<>(DockerImageName.parse("redis:8.2-alpine")).withExposedPorts(6379);
+            new GenericContainer<>(DockerImageName.parse("redis:8.2.10-alpine")).withExposedPorts(6379);
 
     static LettuceConnectionFactory factory;
     static StringRedisTemplate rawRedis;

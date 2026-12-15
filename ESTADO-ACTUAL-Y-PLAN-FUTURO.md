@@ -771,9 +771,24 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     (`ServiceAvailabilityServiceTest`, `ServiceAvailabilityTest`, `ServicePhotoStorageServiceTest`,
     `UserServiceTest`) a `BusinessRuleException`/`ResourceNotFoundException`; `ErrorResponseContractTest`
     gana dos casos de contrato 4.4 (422 `BUSINESS_RULE`, 400 `INVALID_ARGUMENT`).
-  - **Alineación cross-servicio:** el cuerpo de error 4.4 y los códigos ya son comunes a monolito, gateway
-    y notif (ver M42); el chat diverge con namespace `CHAT_*` (pendiente de unificar, M42). 422 ya estaba
-    en el catálogo de estados del diseño (`estructura-endpoints.md`: 422 regla de negocio).
+  - **Alineación cross-servicio (verificada 2026-12-14):** el cuerpo de error 4.4 y los códigos ya son
+    comunes a monolito, gateway y notif (ver M42); el chat diverge con namespace `CHAT_*`/RFC 9457
+    (variante aceptada, M42). 422 ya estaba en el catálogo de estados del diseño
+    (`estructura-endpoints.md`: 422 regla de negocio). Veredicto de transversalidad de M30 por servicio:
+    - **serviya**: ✅ completo (422 regla / 400 validación + red de seguridad `IllegalArgumentException`→400
+      + formatos en Forms).
+    - **notifications-service**: ✅ consistente — su `GlobalExceptionHandler` ya mapea
+      `IllegalArgumentException`→400 `BAD_REQUEST` (filtro inválido, no 500); no usa `@Valid` (único POST es
+      `/{id}/read`, sin cuerpo); es consumidor sin reglas de negocio → 422 N/A.
+    - **api-gateway**: ✅ N/A — sólo emite errores de auth/rate-limit (`TOKEN_*`, `FORBIDDEN`,
+      `RATE_LIMITED`); no valida cuerpos de negocio (los pasa del downstream).
+    - **chat-service**: ⚠️ parcial — valida **a mano** (0 `@Valid`/constraints Jakarta en `main`), así que
+      **no** hay riesgo de 500 por `MethodArgumentNotValidException` (su handler sí cubre
+      `HttpMessageNotReadable`/`TypeMismatch`/`MissingParam`→400). PERO su `ProblemResponses.statusFor`
+      **no tiene 422**: las reglas de negocio caen al `default`→**400**; sólo distingue 403/404/409/429/503.
+      Divergencia semántica real respecto a la convención 422 de M30, pero es el contrato documentado de
+      otro equipo (RFC 9457 §8.1) → **coordinación, no edición unilateral** (ver ajuste blando en M42).
+    - **identity-service**: stub (sin API ni handler) → N/A; diferido a cuando emita tokens.
 - **M31 — Idempotency keys** en POST de estado (aceptar/crear): elimina la clase "doble submit",
   incluida la carrera de propuestas (B8) a nivel de API.
   **✅ RESUELTO (2026-12-14):** mecanismo opt-in por cabecera `Idempotency-Key` sobre endpoints POST
@@ -926,7 +941,11 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
   correlation-id; `api.js` ya maneja ambas formas; ver guía §4.4). Queda un **ajuste blando**: alinear con el
   equipo de chat los **valores** de `code` transversales (`CHAT_RATE_LIMITED`→`RATE_LIMITED`, los 403 de
   dominio→`FORBIDDEN`) para que un cliente que ramifica por `code` vea los mismos valores en todos los
-  servicios. **(ii) clave de MDC divergente** (`correlationId` vs `requestId`); **(iii) sin métricas**.
+  servicios; **y (añadido 2026-12-14, raíz M30)** alinear la **taxonomía de estado**: el chat mete las
+  reglas de negocio en **400** (`ProblemResponses.statusFor` no tiene `422`), mientras monolito/diseño usan
+  **422** para regla de negocio. Si se coordina, el chat debería devolver 422 para sus violaciones de regla
+  (p. ej. `UserCannotSendException`) y reservar 400 para validación de forma. **(ii) clave de MDC divergente**
+  (`correlationId` vs `requestId`); **(iii) sin métricas**.
   Acción: **checklist transversal por servicio** (resource server ES256, error 4.4 con `code` estándar,
   métricas `/prometheus`, correlación con clave unificada, auditoría si aplica, **y alta en la rutina de CI**)
   atado a los **contract tests (M24 / T6.19–21)** y a la definición de "listo" de cada servicio nuevo. Los
@@ -1143,7 +1162,7 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
 
 ### 6.6 Adopción de Redis (sustrato de coordinación) — decisiones y aplazamientos (2026-10-10)
 
-> **Fuente de verdad detallada:** `documents/redis/guia-redis-implementacion.md` (guía dedicada, 9 fases,
+> **Fuente de verdad detallada:** `documents/software-architecture/redis/guia-redis-implementacion.md` (guía dedicada, 9 fases,
 > registro de decisiones tipo ADR). Esta sección es el **resumen + tracker de aplazamientos**, para no
 > perder de vista lo postergado. Resuelve la **deuda #1 (M4)** y, por fases, **#6/M13** y **M34**.
 

@@ -68,7 +68,7 @@
       "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
       "targets": [
-        { "refId": "A", "expr": "sum by (decision, outcome) (rate(gateway_ratelimit_decision_total[5m]))", "legendFormat": "{{decision}}{{outcome}}" }
+        { "refId": "A", "expr": "sum by (policy, result) (rate(gateway_ratelimit_decision_total[5m]))", "legendFormat": "{{policy}} ({{result}})" }
       ]
     },
     {

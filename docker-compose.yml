@@ -415,7 +415,7 @@ services:
       - --storage.tsdb.path=/prometheus
     volumes:
       - ./documents/microservicios/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./documents/software-architecture/microservicios/observability/prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./documents/microservicios/observability/prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
       - "9091:9090"   # host 9091 -> Prometheus 9090 (el 9090 interno es el puerto de gestión de los servicios)

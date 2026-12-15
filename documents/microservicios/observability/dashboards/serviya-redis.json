@@ -124,7 +124,7 @@
     },
     {
       "id": 7,
-      "title": "Latencia media de comandos Redis (s)",
+      "title": "Latencia p99 de comandos Redis (s) — Redis 8.2 percentiles",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
@@ -133,13 +133,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(redis_commands_duration_seconds_total{job=\"redis-coord\"}[5m])) / clamp_min(sum(rate(redis_commands_total{job=\"redis-coord\"}[5m])), 1e-9)",
-          "legendFormat": "media global"
+          "expr": "topk(6, max by (cmd) (redis_latency_percentiles_usec{job=\"redis-coord\",quantile=\"0.99\"}) / 1e6)",
+          "legendFormat": "p99 {{cmd}}"
         },
         {
           "refId": "B",
-          "expr": "topk(5, rate(redis_commands_duration_seconds_total{job=\"redis-coord\"}[5m]) / clamp_min(rate(redis_commands_total{job=\"redis-coord\"}[5m]), 1e-9))",
-          "legendFormat": "{{cmd}}"
+          "expr": "sum(rate(redis_commands_duration_seconds_total{job=\"redis-coord\"}[5m])) / clamp_min(sum(rate(redis_commands_total{job=\"redis-coord\"}[5m])), 1e-9)",
+          "legendFormat": "media global"
         }
       ]
     },
@@ -167,7 +167,7 @@
       "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
       "targets": [
         { "refId": "A", "expr": "sum by (policy, result) (rate(ratelimit_decision_total[5m]))", "legendFormat": "monolith {{policy}} ({{result}})" },
-        { "refId": "B", "expr": "sum by (decision, outcome) (rate(gateway_ratelimit_decision_total[5m]))", "legendFormat": "gateway {{decision}}{{outcome}}" }
+        { "refId": "B", "expr": "sum by (policy, result) (rate(gateway_ratelimit_decision_total[5m]))", "legendFormat": "gateway {{policy}} ({{result}})" }
       ]
     },
     {
@@ -179,7 +179,7 @@
       "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
       "targets": [
-        { "refId": "A", "expr": "sum by (resource, result) (increase(redis_lock_acquire_total[5m]))", "legendFormat": "acquire {{resource}} ({{result}})" },
+        { "refId": "A", "expr": "sum by (resource, result) (increase(redis_lock_acquire_seconds_count[5m]))", "legendFormat": "acquire {{resource}} ({{result}})" },
         { "refId": "B", "expr": "sum by (resource, result) (increase(redis_lock_renew_total[5m]))", "legendFormat": "renew {{resource}} ({{result}})" },
         { "refId": "C", "expr": "sum by (resource, result) (increase(redis_lock_release_total[5m]))", "legendFormat": "release {{resource}} ({{result}})" }
       ]

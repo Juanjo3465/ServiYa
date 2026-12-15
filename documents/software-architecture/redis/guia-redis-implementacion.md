@@ -41,16 +41,17 @@ When done, verify each acceptance criterion for the phase and tell me which ones
 ## 1. Architecture overview
 
 ```
-                    ┌───────────────────────── backend network (internal) ──────────────────────────┐
-                    │                                                                          │
- Internet ──► app (Spring Boot) ──────► redis-coord   (locks + rate limiting)                  │
-                    │      │            noeviction · AOF · persistent volume                 │
-                    │      │                                                                   │
-                    │      └──────────► redis-cache   (cache, Phase 6)                          │
-                    │                   allkeys-lfu · no persistence                         │
-                    │                                                                          │
- other services (Python, Go, ...) ──► same Redis, same protocols (shared Lua scripts) │
-                    └──────────────────────────────────────────────────────────────────────────┘
+                    ┌─────────────────────── serviya-redis-net (internal) ─────────────────────────┐
+                    │                                                                               │
+ Internet ──► api-gateway (rate limit, min_iat) ──► redis-coord   (locks, rate limit, min_iat)     │
+                    │                               noeviction · AOF+RDB · redis-exporter (:9121)  │
+                    │                                                                               │
+              serviya monolith (locks, rate limit, min_iat, cache) ──► redis-cache (Phase 6)       │
+                    │                                                   allkeys-lfu · no persist   │
+                    │                                                   redis-cache-exporter       │
+              notifications-service (degraded PING probe) ──► redis-coord                          │
+              chat-service (ws tickets, chat rate limit)  ──► redis-coord (`chat:*`)               │
+                    └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Guiding principles:**
@@ -72,7 +73,7 @@ Each decision must be documented as an ADR (*Architecture Decision Record*) in `
 | ID | Decision | Recommendation | State | Phase |
 |---|---|---|---|---|
 | D-01 | Separate `redis-coord` (locks + rate limit) and `redis-cache` | Yes, two instances from the design | DECIDED | 1 |
-| D-02 | Engine and version | **Redis** (FOSS AGPLv3 since v8), **8.2-alpine** line; pin the exact patched patch when implementing | **DECIDED (engine: Redis)** · PENDING (exact patch) — 2026-10-10 | 1 |
+| D-02 | Engine and version | **Redis** (FOSS AGPLv3 since v8), **8.2-alpine** line; pin the exact patched patch when implementing | **DECIDED (`redis:8.2.10-alpine`)** — pinned in compose & Testcontainers (BK-15, 2026-12-14) | 1 / 5 ✅ |
 | D-03 | Java client | Lettuce (default in Spring Data Redis), no pool unless blocking commands or `MULTI` | RECOMMENDED | 1 |
 | D-04 | Lock mechanism | **Option A:** Redisson (Java only, watchdog included). **Option B:** custom protocol (`SET NX PX` + Lua) implemented in each language. Recommended **B** if any resource can be locked from several languages; A if every lock will be Java only | **DECIDED: Option B (custom protocol)** — 2026-10-10. ShedLock discarded (see §2.1) | 2 |
 | D-05 | Correctness guarantee on critical resources | Fencing token (`INCR`) and/or optimistic locking (`version`) in the main database | RECOMMENDED | 2 |
@@ -255,10 +256,13 @@ app:
 
 | Metric | Type | Tags |
 |---|---|---|
-| `redis.lock.acquire` | Timer | `resource`, `result` = `acquired` / `busy` / `error` |
-| `redis.lock.held` | Timer | `resource` |
-| `redis.lock.renew` | Counter | `resource`, `result` = `ok` / `lost` / `error` |
-| `ratelimit.decision` | Counter | `policy`, `result` = `allowed` / `rejected` / `error_open` / `error_closed` |
+| `redis.lock.acquire` | Timer (`redis_lock_acquire_seconds_*`) | `resource` (type only, IDs stripped), `result` = `acquired` / `busy` / `error` |
+| `redis.lock.held` | Timer (`redis_lock_held_seconds_*`) | `resource` (type only) |
+| `redis.lock.renew` | Counter (`redis_lock_renew_total`) | `resource`, `result` = `ok` / `lost` / `error` |
+| `redis.lock.release` | Counter (`redis_lock_release_total`) | `resource`, `result` = `released` / `lost` / `error` |
+| `ratelimit.decision` (monolith) | Counter (`ratelimit_decision_total`) | `policy`, `result` = `allowed` / `rejected` / `error_open` / `error_closed` |
+| `gateway.ratelimit.decision` (gateway) | Counter (`gateway_ratelimit_decision_total`) | `policy`, `result` = `allowed` / `rejected` / `error_open` / `error_closed` |
+| `resilience4j.circuitbreaker.state` | Gauge | `name="redis-coord"`, `state` (`closed`/`open`/`half_open`) — monolith & gateway |
 | Cache | Spring Cache metrics (`cache.gets`, `cache.puts`...) | `cache`, `result` = `hit` / `miss` |
 
 - The `resource` tag is the **type** of resource (`pedido`), never the ID (avoids infinite cardinality).
@@ -266,23 +270,30 @@ app:
 
 ### 3.6 Interface convention in the code
 
-Business code **never** uses `RedisTemplate`, Lettuce, or Redisson directly. It uses these abstractions (suggested package `<base>.infra.redis`):
+Business code **never** uses `RedisTemplate`, Lettuce, or Redisson directly. It uses these abstractions (implemented in `shared/lock` and `shared/ratelimit`):
 
 ```java
 public interface DistributedLock {
-    /** Tries to acquire the lock waiting at most `wait`. Empty if busy. */
-    Optional<LockHandle> tryAcquire(String resourceType, String resourceId, Duration ttl, Duration wait);
+    /** Non-blocking acquire without fencing (used by idempotent @Scheduled tasks). */
+    Optional<LockHandle> tryAcquire(String resource, Duration ttl);
+
+    /** Non-blocking acquire with monotonic fencing token (for per-entity critical sections). */
+    Optional<LockHandle> tryAcquireFenced(String resource, Duration ttl);
 }
 
 public interface LockHandle extends AutoCloseable {
-    long fencingToken();          // increasing number; use it in the protected write
+    String resource();
+    String token();
+    OptionalLong fencingToken();  // present when acquired via tryAcquireFenced
     boolean renew(Duration ttl);  // false if the lock is no longer ours
-    boolean isValid();
-    @Override void close();       // safely releases (compare-and-delete)
+    @Override void close();       // safely releases (compare-and-delete) and stops held timer
 }
 
 public interface RateLimiter {
     RateLimitDecision tryConsume(String policy, String subjectType, String subjectId, int tokens);
+    default RateLimitDecision tryConsume(String policy, String subjectType, String subjectId) {
+        return tryConsume(policy, subjectType, subjectId, 1);
+    }
 }
 
 public record RateLimitDecision(boolean allowed, long remaining, Duration retryAfter) {}
@@ -298,15 +309,16 @@ This way you can change library (Redisson ↔ custom protocol, Redis ↔ Valkey 
 
 ```
 infra/redis/
-  docker-compose.redis.yml       # Phase 1
+  docker-compose.redis.yml       # ✅ Phase 1/5/6 (redis-coord, redis-exporter, redis-cache, redis-cache-exporter)
   conf/
-    coord.conf                   # Phase 1
-    cache.conf                   # Phase 6
+    coord.conf                   # ✅ Phase 1
+    cache.conf                   # ✅ Phase 6
   acl/
-    users.acl.tpl                # versioned template (Phase 1)
-    render-acl.sh                # generates users.acl from secrets (do not version the result)
+    users.coord.acl.tpl          # ✅ Phase 1 (versioned template)
+    users.cache.acl.tpl          # ✅ Phase 6 (versioned template)
+    render-acl.sh                # ✅ generates users.*.acl from secrets (do not version the result)
   .env.example                   # variable names, without real values  ✅ Phase 0
-  README.md                      # ✅ Phase 0
+  README.md                      # ✅ Phase 0 (updated in Phase 6)
 redis-scripts/                   # spec/README; the canonical .lua files live in the backend classpath (see below)
   README.md                      # ✅ Phase 0 (updated in Phase 2: actual location of the scripts)
 backend/serviya/src/main/resources/redis-scripts/   # REAL location (Docker build context + classpath)
@@ -317,19 +329,27 @@ backend/serviya/src/main/resources/redis-scripts/   # REAL location (Docker buil
   ratelimit_token_bucket.lua     # ✅ Phase 3 (global ceiling)
   ratelimit_sliding_window.lua   # ✅ Phase 3 (auth/costly, ZSET)
 backend/serviya/src/main/java/.../shared/lock/       # ✅ Phase 2: DistributedLock, LockHandle, RedisDistributedLock
-backend/serviya/src/main/java/.../shared/ratelimit/  # ✅ Phase 3: RateLimiter, RedisRateLimiter, @RateLimit, filters/interceptor, RateLimitProperties
-backend/serviya/src/main/java/.../shared/coordination/ # ✅ Phase 3: CoordinationAvailability (degraded notification mode)
+backend/serviya/src/main/java/.../shared/ratelimit/  # ✅ Phase 3: RateLimiter, RedisRateLimiter, @RateLimit, filters/interceptor
+backend/serviya/src/main/java/.../shared/cache/      # ✅ Phase 6: CacheSpec, RedisCacheConfig, GracefulCacheErrorHandler
+backend/api-gateway/src/main/java/.../ratelimit/     # ✅ Edge rate limiting (ReactiveRedisRateLimiter + shared Lua)
+documents/microservicios/observability/              # ✅ Consolidated observability stack (Phase 5 + auth Phase 6)
+  prometheus.yml                 # scrapes monolith/gateway/notif/chat (:9090) + redis-coord/redis-cache (:9121)
+  prometheus-alerts.yml          # alert groups: serviya-auth-edge (7) + serviya-redis (8)
+  grafana-datasource.yml         # Prometheus datasource provisioning
+  grafana-dashboards.yml         # Grafana dashboard provisioning
+  dashboards/serviya-redis.json  # Redis Coord dashboard (Phase 5)
 documents/software-architecture/redis/
   guia-redis-implementacion.md   # this document
-  catalogo-claves.md             # ✅ Phase 0
+  catalogo-claves.md             # ✅ Phase 0..6
   servicios-y-usuarios.md        # ✅ Phase 0 (services + ACL users)
   protocolo-lock.md              # ✅ Phase 2
   protocolo-rate-limit.md        # ✅ Phase 3
-  decisiones/                    # ✅ Phase 0 (ADR-001..004)
+  decisiones/                    # ✅ Phase 0/5 (ADR-001..005)
     ADR-001-instancias-separadas.md
     ADR-002-motor-y-version.md
     ADR-003-mecanismo-de-lock.md
     ADR-004-gestion-de-secretos.md
+    ADR-005-stack-observabilidad.md
   runbooks/                      # Phase 7 (README.md already created)
     redis-caido.md
     memoria-llena.md
@@ -654,7 +674,7 @@ on recovery, 429 applies again. Bucket4j removed from the `pom`.
 **Acceptance criteria:**
 - [x] Tests run in CI. *(`.github/workflows/ci.yml` runs `mvn test` on `ubuntu-latest` with Docker/Testcontainers across all backend modules.)*
 - [x] Dashboard with memory, ops/s, latency, clients, evictions, rate limit decisions, and locks. *(`documents/microservicios/observability/dashboards/serviya-redis.json`, auto-provisioned in Grafana.)*
-- [x] Alerts configured and tested at least once. *(7 rules in group `serviya-redis` inside `documents/software-architecture/microservicios/observability/prometheus-alerts.yml`, validated with `promtool` and loaded in Prometheus alongside `RedisCoordBreakerOpen`.)*
+- [x] Alerts configured and tested at least once. *(8 rules in group `serviya-redis` inside `documents/microservicios/observability/prometheus-alerts.yml`, validated with `promtool`, loaded in Prometheus alongside `RedisCoordBreakerOpen`, and verified live to `FIRING` state.)*
 
 **DONE (2026-10-11 Slice A + 2026-12-14 full integration):**
 - **Application-side metrics** exposed at `/actuator/prometheus` (`micrometer-registry-prometheus`) on a
