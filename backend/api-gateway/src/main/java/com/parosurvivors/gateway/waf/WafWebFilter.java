@@ -120,15 +120,20 @@ public class WafWebFilter implements WebFilter, Ordered {
                     return bytes;
                 })
                 .defaultIfEmpty(new byte[0])
-                .flatMap(bytes -> {
+                .map(Optional::of)
+                .onErrorResume(DataBufferLimitException.class, ex -> Mono.just(Optional.empty()))
+                .flatMap(maybeBytes -> {
+                    if (maybeBytes.isEmpty()) {
+                        return tooLarge(exchange);
+                    }
+                    byte[] bytes = maybeBytes.get();
                     Optional<WafMatch> match = inspector.inspectBody(contentType, bytes);
                     if (match.isPresent() && blocking) {
                         return block(exchange, ip, match.get());
                     }
                     match.ifPresent(m -> detected(exchange, ip, m));
                     return chain.filter(exchange.mutate().request(replayBody(exchange, bytes)).build());
-                })
-                .onErrorResume(DataBufferLimitException.class, ex -> tooLarge(exchange));
+                });
     }
 
     /** Re-sirve el cuerpo ya leído (idéntico, misma longitud) al resto de la cadena y al proxy. */

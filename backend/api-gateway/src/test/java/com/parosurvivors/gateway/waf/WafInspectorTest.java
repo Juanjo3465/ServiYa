@@ -125,8 +125,10 @@ class WafInspectorTest {
     }
 
     @Test
-    void formBody_isInspectedPerField() {
+    void formBody_isInspectedPerField_andExcludesPasswords() {
         assertThat(body(MediaType.APPLICATION_FORM_URLENCODED, "name=Ana&city=Bogot%C3%A1")).isEmpty();
+        assertThat(body(MediaType.APPLICATION_FORM_URLENCODED, "email=ana%40example.com&password=%27+OR+%271%27%3D%271%27--"))
+                .isEmpty();
         assertThat(body(MediaType.APPLICATION_FORM_URLENCODED, "name=%3Csvg%2Fonload%3Dalert(1)%3E")).isPresent();
     }
 

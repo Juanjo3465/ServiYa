@@ -89,7 +89,7 @@ public class GlobalRateLimitWebFilter implements WebFilter {
         // El hueco se libera al acabar la ESPERA (o si el cliente cancela), no al acabar la petición.
         return Mono.delay(delay)
                 .doFinally(signal -> throttle.release())
-                .then(chain.filter(exchange));
+                .then(Mono.defer(() -> chain.filter(exchange)));
     }
 
     private static void quotaHeaders(ServerWebExchange exchange, RateLimitDecision decision) {

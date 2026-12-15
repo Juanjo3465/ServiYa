@@ -158,7 +158,7 @@ public class WafInspector {
         }
         String text = new String(body, StandardCharsets.UTF_8);
         if (contentType != null && contentType.isCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED)) {
-            for (String value : splitParams(text)) {
+            for (String value : splitParams(text, excludedBodyFields)) {
                 Optional<WafMatch> match = check(BODY, value);
                 if (match.isPresent()) {
                     return match;
@@ -250,6 +250,11 @@ public class WafInspector {
 
     /** Separa {@code a=1&b=2} y devuelve nombres y valores normalizados (con {@code +} → espacio). */
     static List<String> splitParams(String raw) {
+        return splitParams(raw, Set.of());
+    }
+
+    /** Separa {@code a=1&b=2} y omite los campos cuyo nombre esté en {@code excludedNames} (p. ej. contraseñas). */
+    static List<String> splitParams(String raw, Set<String> excludedNames) {
         List<String> values = new ArrayList<>();
         if (raw == null || raw.isEmpty()) {
             return values;
@@ -262,7 +267,11 @@ public class WafInspector {
             if (eq < 0) {
                 values.add(normalize(pair, true));
             } else {
-                values.add(normalize(pair.substring(0, eq), true));
+                String name = normalize(pair.substring(0, eq), true);
+                if (excludedNames.contains(name.toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                values.add(name);
                 values.add(normalize(pair.substring(eq + 1), true));
             }
         }

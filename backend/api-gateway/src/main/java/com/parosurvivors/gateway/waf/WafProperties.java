@@ -13,7 +13,7 @@ import org.springframework.util.unit.DataSize;
  * serviya.waf:
  *   enabled: true
  *   mode: BLOCK            # BLOCK = responde 403; DETECT = solo registra/mide (para afinar falsos positivos)
- *   max-body-size: 1MB     # cuerpos inspeccionables más grandes → 413
+ *   max-body-size: 256KB   # cuerpos inspeccionables más grandes → 413
  *   auto-ban: { enabled: true, strikes: 5, window: 10m, duration: 15m }
  * </pre>
  */
@@ -26,8 +26,8 @@ public class WafProperties {
     private Mode mode = Mode.BLOCK;
     /** Inspeccionar el cuerpo de JSON / form-urlencoded / text. Multipart (subida de fotos) nunca se inspecciona. */
     private boolean inspectBody = true;
-    private DataSize maxBodySize = DataSize.ofMegabytes(1);
-    /** Campos JSON que NO se inspeccionan: las contraseñas pueden contener legítimamente {@code ' " < ;}. */
+    private DataSize maxBodySize = DataSize.ofKilobytes(256);
+    /** Campos JSON/form que NO se inspeccionan: las contraseñas pueden contener legítimamente {@code ' " < ;}. */
     private List<String> excludedBodyFields = new ArrayList<>(List.of(
             "password", "currentPassword", "newPassword", "confirmPassword", "oldPassword"));
     /** Fragmentos de User-Agent de escáneres de vulnerabilidades conocidos (comparación sin mayúsculas). */
@@ -37,8 +37,8 @@ public class WafProperties {
     /** Métodos HTTP aceptados en el borde; el resto (TRACE, CONNECT, TRACK…) se bloquea. */
     private List<String> allowedMethods = new ArrayList<>(List.of(
             "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-    /** Rutas exentas del WAF (prefijos). Por defecto las probes del puerto de gestión. */
-    private List<String> excludedPaths = new ArrayList<>(List.of("/actuator/health"));
+    /** Rutas exentas del WAF (prefijos). Por defecto el puerto de gestión interno (health, prometheus). */
+    private List<String> excludedPaths = new ArrayList<>(List.of("/actuator/"));
     private AutoBan autoBan = new AutoBan();
 
     /**

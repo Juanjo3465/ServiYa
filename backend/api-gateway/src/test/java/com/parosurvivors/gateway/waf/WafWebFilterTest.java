@@ -188,4 +188,32 @@ class WafWebFilterTest {
 
         assertThat(chained).isTrue();
     }
+
+    @Test
+    void prometheusScrape_isExcluded() {
+        AtomicBoolean chained = new AtomicBoolean();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/actuator/prometheus").remoteAddress(ADDRESS));
+
+        filter().filter(exchange, recording(chained)).block();
+
+        assertThat(chained).isTrue();
+        verify(banStore, never()).banSecondsRemaining(anyString());
+    }
+
+    @Test
+    void downstreamDataBufferLimitException_isPropagatedNotMaskedAsWaf413() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/services")
+                        .remoteAddress(ADDRESS)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"title\":\"Servicio válido\"}"));
+        WebFilterChain failingChain = ex -> Mono.error(
+                new org.springframework.core.io.buffer.DataBufferLimitException("downstream limit"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> filter().filter(exchange, failingChain).block())
+                .isInstanceOf(org.springframework.core.io.buffer.DataBufferLimitException.class);
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+        assertThat(meters.find(WafWebFilter.METRIC).tag("rule", "920300").counter()).isNull();
+    }
 }

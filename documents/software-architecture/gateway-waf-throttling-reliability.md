@@ -214,7 +214,7 @@ serviya.waf:
   enabled: true              # WAF_ENABLED
   mode: BLOCK                # WAF_MODE = BLOCK | DETECT
   inspect-body: true         # WAF_INSPECT_BODY
-  max-body-size: 1MB         # WAF_MAX_BODY_SIZE
+  max-body-size: 256KB       # WAF_MAX_BODY_SIZE
   auto-ban: { enabled: true, strikes: 5, window: 10m, duration: 15m }   # WAF_AUTO_BAN_*
   # also: excluded-body-fields, blocked-user-agents, allowed-methods, excluded-paths
 serviya.edge.trusted-proxies: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7

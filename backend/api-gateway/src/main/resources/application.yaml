@@ -93,6 +93,7 @@ spring:
                 allowed-origins: ${GATEWAY_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081}
                 allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
                 allowed-headers: "*"
+                exposed-headers: RateLimit-Limit,RateLimit-Remaining,X-Throttle-Delay-Ms,Retry-After
                 allow-credentials: true
           httpclient:
             connect-timeout: 2000
@@ -133,7 +134,10 @@ resilience4j:
         permitted-number-of-calls-in-half-open-state: 3
         automatic-transition-from-open-to-half-open-enabled: true
     instances:
-      monolith: { base-config: default }
+      monolith:
+        base-config: default
+        # El monolito sirve subidas/descargas de fotos (timelimiter 20s): umbral lento más holgado que 5s.
+        slow-call-duration-threshold: ${GATEWAY_CB_SLOW_CALL_MONOLITH:10s}
       notifications-service: { base-config: default }
       chat-service: { base-config: default }
   # Tiempo máximo de la llamada completa al servicio (incluye subir el cuerpo y bajar la respuesta). El monolito
@@ -190,7 +194,7 @@ serviya:
     # BLOCK = 403 WAF_BLOCKED; DETECT = solo log + métrica gateway.waf.match (para afinar falsos positivos).
     mode: ${WAF_MODE:BLOCK}
     inspect-body: ${WAF_INSPECT_BODY:true}
-    max-body-size: ${WAF_MAX_BODY_SIZE:1MB}
+    max-body-size: ${WAF_MAX_BODY_SIZE:256KB}
     auto-ban:
       enabled: ${WAF_AUTO_BAN_ENABLED:true}
       strikes: ${WAF_AUTO_BAN_STRIKES:5}

@@ -55,4 +55,14 @@ class ClientIpResolverTest {
         assertThat(resolver.isTrusted("10.200.1.1")).isTrue();
         assertThat(resolver.isTrusted("::1")).isFalse();
     }
+
+    @Test
+    void invalidCidrPrefix_throwsIllegalArgumentException() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ClientIpResolver(List.of("10.0.0.0/33")))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ClientIpResolver(List.of("10.0.0.0/-1")))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ClientIpResolver(List.of("::1/129")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

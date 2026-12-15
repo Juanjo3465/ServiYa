@@ -121,8 +121,9 @@ groups:
   - name: serviya-reliability
     rules:
       # --- A downstream service's breaker is OPEN: the gateway is failing fast with 503. ---
+      # Excludes redis-coord (covered by RedisCoordBreakerOpen above; fail-open, not 503).
       - alert: GatewayCircuitBreakerOpen
-        expr: max by (name) (resilience4j_circuitbreaker_state{state=~"open|forced_open"}) == 1
+        expr: max by (name) (resilience4j_circuitbreaker_state{name!="redis-coord",state=~"open|forced_open"}) == 1
         for: 1m
         labels: { severity: critical }
         annotations:

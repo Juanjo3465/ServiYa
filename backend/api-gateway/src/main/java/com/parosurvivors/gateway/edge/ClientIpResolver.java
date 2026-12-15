@@ -129,7 +129,11 @@ public class ClientIpResolver {
                 throw new IllegalArgumentException("CIDR de proxy de confianza inválido: " + text);
             }
             byte[] bytes = address.getAddress();
-            int prefix = parts.length > 1 ? Integer.parseInt(parts[1]) : bytes.length * 8;
+            int maxBits = bytes.length * 8;
+            int prefix = parts.length > 1 ? Integer.parseInt(parts[1]) : maxBits;
+            if (prefix < 0 || prefix > maxBits) {
+                throw new IllegalArgumentException("Prefijo CIDR fuera de rango (0.." + maxBits + "): " + text);
+            }
             return new Cidr(bytes, prefix);
         }
 
