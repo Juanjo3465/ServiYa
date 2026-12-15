@@ -41,12 +41,18 @@ class AuthRateLimitWebFilterTest {
         loginIp.setCapacity(10);
         loginIp.setWindow(Duration.ofMinutes(15));
         loginIp.setFailOpen(true);
+        // M27: política del confirm de verificación de email (público, por IP).
+        SlidingPolicy verifyEmailIp = new SlidingPolicy();
+        verifyEmailIp.setCapacity(20);
+        verifyEmailIp.setWindow(Duration.ofMinutes(15));
+        verifyEmailIp.setFailOpen(false);
         properties = new GatewayRateLimitProperties();
-        properties.setAuth(Map.of("login-ip", loginIp));
+        properties.setAuth(Map.of("login-ip", loginIp, "verify-email-ip", verifyEmailIp));
     }
 
     private AuthRateLimitWebFilter filter() {
-        return new AuthRateLimitWebFilter(rateLimiter, properties, new GatewayErrorWriter(new ObjectMapper(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
+        return new AuthRateLimitWebFilter(rateLimiter, properties, new GatewayErrorWriter(new ObjectMapper(), new io.micrometer.core.instrument.simple.SimpleMeterRegistry()),
+                new com.parosurvivors.gateway.edge.ClientIpResolver(java.util.List.of("127.0.0.0/8")));
     }
 
     @Test
@@ -64,6 +70,25 @@ class AuthRateLimitWebFilterTest {
 
         assertThat(chained).isTrue();
         verify(rateLimiter).tryConsumeSliding(eq("login-ip"), eq("ip"), anyString(), eq(10L), eq(900_000L), eq(true));
+    }
+
+    @Test
+    void appliesVerifyEmailPolicy_toThePublicConfirm() {
+        // M27: el confirm público de verificación de email debe llevar cuota por IP en el gateway.
+        when(rateLimiter.tryConsumeSliding(eq("verify-email-ip"), eq("ip"), anyString(), anyLong(), anyLong(), anyBoolean()))
+                .thenReturn(Mono.just(RateLimitDecision.allow()));
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/auth/verify-email"));
+        AtomicBoolean chained = new AtomicBoolean(false);
+        WebFilterChain chain = e -> {
+            chained.set(true);
+            return Mono.empty();
+        };
+
+        filter().filter(exchange, chain).block();
+
+        assertThat(chained).isTrue();
+        verify(rateLimiter).tryConsumeSliding(eq("verify-email-ip"), eq("ip"), anyString(), eq(20L), eq(900_000L), eq(false));
     }
 
     @Test

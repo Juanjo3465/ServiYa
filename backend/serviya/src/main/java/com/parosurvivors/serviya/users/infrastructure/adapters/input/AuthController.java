@@ -15,6 +15,7 @@ import com.parosurvivors.serviya.users.infrastructure.dto.form.VerifyEmailForm;
 import com.parosurvivors.serviya.users.infrastructure.dto.response.AuthResponse;
 import com.parosurvivors.serviya.users.infrastructure.security.JwtProperties;
 import com.parosurvivors.serviya.shared.exceptions.RateLimitExceededException;
+import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimitDecision;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimiter;
 import com.parosurvivors.serviya.users.infrastructure.mappers.UserWebMapper;
@@ -189,6 +190,7 @@ public class AuthController implements AuthApi {
 
     @Override
     @PostMapping("/verify-email/resend")
+    @RateLimit("verify-email-resend")
     public ResponseEntity<Void> resendVerificationEmail() {
         // Autenticado: la identidad sale del access token (CurrentUser.id()), nunca del body. No-op si el
         // correo ya está verificado. 202: el envío del correo es asíncrono (AFTER_COMMIT en notificaciones).

@@ -1,0 +1,248 @@
+# Prometheus alert rules for edge security (T6.3, Phase 6).
+#
+# They are AUTHORED now; they are deployed with the observability stack in Phase 7 (staging). Mount this file
+# in Prometheus via `rule_files:` and point the scrape at the management ports (9090, NOT published):
+#   - gateway  :9090/actuator/prometheus
+#   - monolith :9090/actuator/prometheus
+#   - notif    :9090/actuator/prometheus
+#
+# Metric names = Micrometer→Prometheus convention (dots become '_', counters carry '_total',
+# Timers expose _count/_sum/_max in seconds). Adjust the thresholds with real staging data.
+groups:
+  - name: serviya-auth-edge
+    rules:
+      # --- Refresh token theft: ANY detected reuse is a sign of theft (revoked family). Page. ---
+      - alert: RefreshTokenReuseDetected
+        expr: increase(security_audit_event_total{type="REFRESH_REUSE_DETECTED"}[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Refresh token reuse detected (possible theft)"
+          description: "{{ $value }} reuse(s) in 5m. The family was revoked (Phase 2A); investigate the account."
+
+      # --- Brute force / credential stuffing: LOGIN_FAILURE spike. ---
+      - alert: LoginFailureSpike
+        expr: sum(rate(security_audit_event_total{type="LOGIN_FAILURE"}[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "High login failure rate"
+          description: ">1 failure/s sustained for 10m. Possible brute force despite the gateway rate limit."
+
+      # --- min_iat in fail-open: redis-coord down/slow ⇒ immediate revocation is NOT being applied. ---
+      - alert: MinIatFailOpen
+        expr: sum(rate(gateway_min_iat_check_total{result=~"error|breaker-open"}[5m])) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "min_iat check in fail-open (redis-coord)"
+          description: "The gateway lets traffic through without verifying min_iat (result={{ $labels.result }}). Exposure window = access-ttl. Check redis-coord."
+
+      # --- redis-coord breaker OPEN at the gateway (0=closed,1=open,2=half_open). ---
+      - alert: RedisCoordBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="redis-coord",state="open"} == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord circuit breaker OPEN"
+          description: "redis-coord is failing; the gateway cuts queries (min_iat fail-open, rate limit in its failure mode)."
+
+      # --- Unreachable JWKS / mass invalid tokens: spike of decode errors at the gateway. ---
+      - alert: JwtDecodeErrorSpike
+        expr: sum(rate(gateway_jwt_decode_total{result="error"}[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Spike of JWT decoding errors at the gateway"
+          description: ">1 error/s for 5m. Mass invalid signature/iss/aud or unreachable monolith JWKS."
+
+      # --- High min_iat check latency (average of the last 5m): redis-coord degraded. ---
+      - alert: MinIatLatencyHigh
+        expr: >
+          sum(rate(gateway_min_iat_latency_seconds_sum[5m]))
+          / sum(rate(gateway_min_iat_latency_seconds_count[5m])) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Average min_iat latency > 100ms"
+          description: "The min_iat check (hot path of ALL authenticated traffic) is slow; redis-coord degraded."
+
+      # --- 401 wall at the edge: mass broken/expired tokens or a misconfigured client. ---
+      - alert: GatewayAuthErrorSpike
+        expr: sum(rate(gateway_auth_error_total{status="401"}[5m])) > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "401 spike at the gateway"
+          description: ">5 401/s for 5m. Mass invalid/expired tokens or a misconfigured client."
+
+  # ------------------------------------------------------------------------------------------------------
+  # Edge protection (WAF + throttling) and reliability (circuit breakers). See
+  # documents/software-architecture/gateway-waf-throttling-reliability.md
+  # ------------------------------------------------------------------------------------------------------
+  - name: serviya-edge-protection
+    rules:
+      # --- Attack in progress: sustained WAF blocks (scanner, injection campaign). ---
+      - alert: WafBlockSpike
+        expr: sum(rate(gateway_waf_match_total{action="block"}[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "WAF blocking >1 req/s at the gateway"
+          description: "Sustained WAF blocks for 5m. Check gateway logs ('WAF BLOCK') for rule/category/ip."
+
+      # --- WAF in DETECT mode is matching: tune before switching to BLOCK (possible false positives). ---
+      - alert: WafDetectMatches
+        expr: sum by (rule) (increase(gateway_waf_match_total{action="detect"}[1h])) > 0
+        for: 0m
+        labels: { severity: info }
+        annotations:
+          summary: "WAF (DETECT mode) matched rule {{ $labels.rule }}"
+          description: "Review the samples in the logs: real attack or false positive to exclude."
+
+      # --- Repeat offenders banned (auto-ban). ---
+      - alert: WafIpBanned
+        expr: increase(gateway_waf_ban_total{result="banned"}[10m]) > 0
+        for: 0m
+        labels: { severity: info }
+        annotations:
+          summary: "WAF auto-banned {{ $value }} IP(s) in 10m"
+          description: "Repeat offenders blocked for serviya.waf.auto-ban.duration. Keys rl:v1:{ip:*}:waf-ban in redis-coord."
+
+      # --- Throttling queue full ⇒ load shedding (429 without waiting): the gateway is saturated. ---
+      - alert: ThrottleLoadShedding
+        expr: sum(rate(gateway_throttle_decision_total{result="shed"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Throttling is shedding load"
+          description: "More than max-concurrent-delayed requests were waiting; new ones get 429 immediately."
+
+  - name: serviya-reliability
+    rules:
+      # --- A downstream service's breaker is OPEN: the gateway is failing fast with 503. ---
+      # Excludes redis-coord / redis-cache (covered by RedisCoordBreakerOpen / RedisCacheBreakerOpen).
+      - alert: GatewayCircuitBreakerOpen
+        expr: max by (name) (resilience4j_circuitbreaker_state{name!~"redis-coord|redis-cache",state=~"open|forced_open"}) == 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Circuit breaker {{ $labels.name }} is OPEN"
+          description: "The gateway answers 503 SERVICE_UNAVAILABLE for {{ $labels.name }} without calling it. Check that service."
+
+      # --- Degraded responses (fallback) even with the breaker closed: timeouts / connection errors. ---
+      - alert: GatewayFallbackRate
+        expr: sum by (service, cause) (rate(gateway_fallback_total[5m])) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Fallbacks for {{ $labels.service }} ({{ $labels.cause }})"
+          description: ">0.5 degraded responses/s for 5m. Slow or unstable service."
+
+  # --- Redis coordination alerts (Phase 5 of guia-redis-implementacion.md, D-18) ---
+  # Complementary to RedisCoordBreakerOpen above (no duplication). Scraped via redis-exporter (:9121)
+  # and monolith/gateway management ports (:9090).
+  - name: serviya-redis
+    rules:
+      # --- High memory: used_memory / maxmemory > 80 % in redis-coord ---
+      - alert: RedisCoordHighMemory
+        expr: >
+          redis_memory_max_bytes{job="redis-coord"} > 0
+          and (redis_memory_used_bytes{job="redis-coord"} / redis_memory_max_bytes{job="redis-coord"}) > 0.80
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord memory usage above 80%"
+          description: "redis-coord is using {{ $value | humanizePercentage }} of maxmemory. Because policy is noeviction, reaching 100% will reject writes (OOM)."
+
+      # --- Evictions in coord: must ALWAYS be 0 (noeviction policy) ---
+      - alert: RedisCoordEvictionsDetected
+        expr: increase(redis_evicted_keys_total{job="redis-coord"}[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Unexpected key evictions in redis-coord"
+          description: "{{ $value }} keys evicted in redis-coord in 5m. Evicting locks is a correctness bug; check maxmemory-policy (must be noeviction)."
+
+      # --- Rejected writes due to OOM in coord (captures first-ever spike on newly created series, BK-04) ---
+      - alert: RedisCoordOomErrors
+        expr: >
+          (increase(redis_errors_total{job="redis-coord",err="OOM"}[5m]) > 0)
+          or (redis_errors_total{job="redis-coord",err="OOM"} > 0 unless redis_errors_total{job="redis-coord",err="OOM"} offset 5m)
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "redis-coord rejecting writes (OOM)"
+          description: "OOM error(s) detected in redis-coord ({{ $value }}). Locks and rate-limit writes are failing; inspect big keys and memory limit."
+
+      # --- High p99 command latency (> 50ms over 5m using redis_exporter command latency histogram, F6-01) ---
+      - alert: RedisCoordCommandLatencyHigh
+        expr: >
+          histogram_quantile(0.99, sum by (le, cmd) (rate(redis_commands_latencies_usec_bucket{job="redis-coord"}[5m]))) / 1e6 > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord p99 command latency > 50ms ({{ $labels.cmd }})"
+          description: "p99 latency for command '{{ $labels.cmd }}' in redis-coord is {{ $value | humanizeDuration }}. Check SLOWLOG, CPU, or Lua script execution time."
+
+      # --- Rejected client connections ---
+      - alert: RedisCoordRejectedConnections
+        expr: >
+          (increase(redis_rejected_connections_total{job="redis-coord"}[5m]) > 0)
+          or (redis_rejected_connections_total{job="redis-coord"} > 0 unless redis_rejected_connections_total{job="redis-coord"} offset 5m)
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord rejected client connections"
+          description: "Client connection(s) rejected in redis-coord (maxclients reached). Inspect connected_clients and connection pools."
+
+      # --- Client connection saturation (>80% of maxclients) or sharp jump (>50 new clients in 5m, BK-12) ---
+      - alert: RedisCoordHighClientConnections
+        expr: >
+          (redis_config_maxclients{job="redis-coord"} > 0 and (redis_connected_clients{job="redis-coord"} / redis_config_maxclients{job="redis-coord"}) > 0.80)
+          or (delta(redis_connected_clients{job="redis-coord"}[5m]) > 50)
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord high client connections or sharp spike"
+          description: "Connected clients in redis-coord exceeded 80% of maxclients or jumped by >50 in 5m. Inspect CLIENT LIST for connection leaks."
+
+      # --- Instance down or exporter unreachable ---
+      - alert: RedisCoordDown
+        expr: up{job="redis-coord"} == 0 or redis_up{job="redis-coord"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "redis-coord is DOWN or unreachable"
+          description: "redis-exporter cannot scrape redis-coord (or exporter itself is down) for >1m. Schedulers are fail-closed and rate limits run in fallback mode."
+
+      # --- Cache instance down (warning: app degrades gracefully to DB via GracefulCacheErrorHandler, F6-10) ---
+      - alert: RedisCacheDown
+        expr: up{job="redis-cache"} == 0 or redis_up{job="redis-cache"} == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-cache is DOWN or unreachable"
+          description: "redis-cache-exporter cannot scrape redis-cache for >1m. App continues serving from DB (slower); inspect redis-cache and redis_cache_error_total."
+
+      # --- redis-cache circuit breaker OPEN (independent from redis-coord, F6-19) ---
+      - alert: RedisCacheBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="redis-cache",state="open"} == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-cache circuit breaker OPEN"
+          description: "redis-cache is failing or slow; the monolith fast-fails cache calls to DB without waiting for the 300ms timeout."
+
+      # --- Lost distributed locks on renew OR release (captures first-ever event on lazy series, BK-02 + BK-04) ---
+      - alert: RedisLockLost
+        expr: >
+          (increase(redis_lock_renew_total{result="lost"}[5m]) > 0)
+          or (redis_lock_renew_total{result="lost"} > 0 unless redis_lock_renew_total{result="lost"} offset 5m)
+          or (increase(redis_lock_release_total{result="lost"}[5m]) > 0)
+          or (redis_lock_release_total{result="lost"} > 0 unless redis_lock_release_total{result="lost"} offset 5m)
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Distributed lock lost during renew or release"
+          description: "Lock '{{ $labels.resource }}' was lost (expired or stolen before release/renew). Review task duration (redis_lock_held_seconds) vs lock TTL."

@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.services.domain;
 import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import java.time.LocalTime;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import jakarta.persistence.PrePersist;
 import lombok.AllArgsConstructor;
 import lombok.Getter;

@@ -21,6 +21,12 @@ export SVC_SERVIYA_COORD_HASH="$(hash "$REDIS_SVC_SERVIYA_COORD_PASSWORD")"
 export SVC_NOTIFICATIONS_COORD_HASH="$(hash "$REDIS_SVC_NOTIFICATIONS_COORD_PASSWORD")"
 export SVC_GATEWAY_COORD_HASH="$(hash "$REDIS_SVC_GATEWAY_COORD_PASSWORD")"
 export CHAT_COORD_HASH="$(hash "$REDIS_CHAT_PASSWORD")"
+if [ -n "${REDIS_SVC_SERVIYA_CACHE_PASSWORD:-}" ]; then
+  export SVC_SERVIYA_CACHE_HASH="$(hash "$REDIS_SVC_SERVIYA_CACHE_PASSWORD")"
+elif grep -q 'SVC_SERVIYA_CACHE_HASH' "$1"; then
+  echo "falta REDIS_SVC_SERVIYA_CACHE_PASSWORD" >&2
+  exit 1
+fi
 
 # El aclfile de Redis NO admite comentarios ni líneas en blanco: cada línea debe empezar por 'user'.
 # Por eso, tras sustituir los hashes, descartamos las líneas de comentario (^#) y las vacías; los

@@ -47,6 +47,8 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 | `rl:v1:{email:<email>}:reset-email` | coord | zset | 60 min | password-reset per email | v1 |
 | `rl:v1:{ip:<addr>}:reset-validate-ip` | coord | zset | 15 min | validate reset token | v1 |
 | `rl:v1:{ip:<addr>}:reset-confirm-ip` | coord | zset | 15 min | confirm reset | v1 |
+| `rl:v1:{ip:<addr>}:waf-strikes` | coord | zset | 10 min | gateway WAF: blocks per IP (auto-ban window, `waf_strike.lua`) | v1 |
+| `rl:v1:{ip:<addr>}:waf-ban` | coord | hash (`until`) | 15 min | gateway WAF: temporary ban of a repeat offender (`waf_ban_check.lua`) | v1 |
 | `rl:v1:{user:<id>}:request-write` | coord | zset | 10 min | requests (notify) | v1 |
 | `rl:v1:{user:<id>}:proposal-write` | coord | zset | 15 min | proposals (notify) | v1 |
 | `rl:v1:{user:<id>}:service-write` | coord | zset | 60 min | create/edit service (multipart) | v1 |
@@ -77,6 +79,26 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 > the gateway user (reader, `+get` only on `~auth:min_iat:*`) is defined in Phase 3. The `SET` with TTL
 > travels as `SET key val PX <ms>` → covered by `+set`. **Re-render** `users.coord.acl` on deployment.
 > Written by `RedisTokenRevocationAdapter`.
+
+## Keys in use — application cache (**Phase 6** — implemented)
+
+> Ephemeral DTO caches on `redis-cache` (`allkeys-lfu`, no persistence, `CacheErrorHandler` degrades
+> safely to DB on Redis failure). Prefix `cache:serviya:v1:<cache-name>::<key>` (configurable via
+> `REDIS_CACHE_KEY_VERSION` to migrate `v1`→`v2` without deserialization errors). Typed JSON without
+> `@class` (D-10), `FAIL_ON_UNKNOWN_PROPERTIES = false`, TTL with ±10 % jitter (anti-avalanche), bulk
+> eviction via `SCAN` (`BatchStrategies.scan`). Written/read by `svc-serviya-cache` (`~cache:serviya:*`).
+
+| Key pattern | Instance | Type | TTL | Owner / Invalidation | Version |
+|---|---|---|---|---|---|
+| `cache:serviya:v1:platform-stats::summary` | cache | string (JSON) | 5 min ± 10 % | `statistics` (`PlatformStatsService.getPlatformStats`) — TTL + exact-key `@CacheEvict(key='summary')` on category creation; fallback `(0,0,0.0,0)` lives in `StatisticsController` (never cached); no `sync=true` to preserve `CacheErrorHandler` degradation (F6-16) | v1 |
+| `cache:serviya:v1:categories::all` | cache | string (JSON) | 30 min ± 10 % | `services` (`MarketplaceCategory.getAll`) — exact-key `@CacheEvict(key='all')` on `MarketplaceCategory.create`; no `sync=true` to preserve `CacheErrorHandler` degradation (F6-16) | v1 |
+| `cache:serviya:v1:service-feedback-tags::all` | cache | string (JSON) | 60 min ± 10 % | `feedback` (`ServiceFeedbackTagCatalogService.getCatalog`) — read-only catalog, TTL expiry (F6-20) | v1 |
+| `cache:serviya:v1:client-feedback-tags::all` | cache | string (JSON) | 60 min ± 10 % | `feedback` (`ClientFeedbackTagCatalogService.getCatalog`) — read-only catalog, TTL expiry (F6-20) | v1 |
+| `cache:serviya:v1:geocoding::<sha256-24>` | cache | string (JSON) | 24 h ± 10 % (hit) / 15 min ± 10 % (not-found) | `profiles` (`GeocodingCacheSupport` / `NominatimGeocodingAdapter`) — key is truncated SHA-256 (no PII); wraps `CachedGeocodeResult` with conditional TTL (F6-22); transient HTTP errors return `null` (not cached) (F6-20 / M39) | v1 |
+| `cache:serviya:v1:offerer-summary::<userId>` | cache | string (JSON) | 3 min ± 10 % | `bff` (`PublicOffererQueryService.getSummary`) — TTL + exact-key `@CacheEvict(key=#command.userId())` on `UserProfileService.patchProfile` and `OffererProfileService.patchOffererProfile` (F6-21) | v1 |
+| `cache:serviya:v1:service-detail::<serviceId>` | cache | string (JSON) | 2 min ± 10 % | `bff` (`ServiceCatalogQueryService.getDetail`) — TTL + exact-key `@CacheEvict` on `MarketplaceService` (`update`/`delete`/`softDelete`/`activate`/`deactivate`) and `allEntries=true` (`SCAN`) on `deactivateAllByOfferer` (F6-23) | v1 |
+
+> **Penetration strategy (F6-15):** `disableCachingNullValues()` is enabled globally so transient errors or accidental `null`s are never cached. For future per-ID caches exposed to unauthenticated/unbounded lookups (where cache penetration is a risk), register a dedicated `CacheSpec` with a short TTL (e.g. 30–60 s) and wrap the value in an explicit sentinel/holder DTO (e.g. `CachedLookup<T>(boolean found, T value)`) instead of disabling `disableCachingNullValues()` globally.
 
 ## Planned — `fence:{<entity>}` (fencing, debt B8)
 

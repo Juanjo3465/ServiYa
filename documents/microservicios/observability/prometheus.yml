@@ -35,3 +35,19 @@ scrape_configs:
     static_configs:
       - targets: ['chat-service:9090']
         labels: { service: chat-service }
+
+  # redis-coord (Fase 5 Redis, D-18): métricas de la instancia vía oliver006/redis_exporter (usuario ACL
+  # `monitor`) en la red interna serviya-redis-net. Solo aparece UP cuando se levanta con
+  # `-f infra/redis/docker-compose.redis.yml`.
+  - job_name: redis-coord
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['redis-exporter:9121']
+        labels: { service: redis-coord, instance_role: coord }
+
+  # redis-cache (Fase 6 Redis, D-18): métricas de la instancia de caché (allkeys-lfu, sin persistencia).
+  - job_name: redis-cache
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['redis-cache-exporter:9121']
+        labels: { service: redis-cache, instance_role: cache }

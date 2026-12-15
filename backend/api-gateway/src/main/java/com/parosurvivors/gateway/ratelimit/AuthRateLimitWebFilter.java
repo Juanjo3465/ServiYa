@@ -1,5 +1,6 @@
 package com.parosurvivors.gateway.ratelimit;
 
+import com.parosurvivors.gateway.edge.ClientIpResolver;
 import com.parosurvivors.gateway.error.GatewayErrorCode;
 import com.parosurvivors.gateway.error.GatewayErrorWriter;
 import com.parosurvivors.gateway.ratelimit.GatewayRateLimitProperties.SlidingPolicy;
@@ -33,18 +34,25 @@ public class AuthRateLimitWebFilter implements WebFilter {
             "/api/v1/auth/register", "register-ip",
             "/api/v1/auth/password-reset", "reset-ip",
             "/api/v1/auth/password-reset/validate", "reset-validate-ip",
-            "/api/v1/auth/password-reset/confirm", "reset-confirm-ip");
+            "/api/v1/auth/password-reset/confirm", "reset-confirm-ip",
+            // M27: verificación de email. El confirm es público (frena flood anónimo contra la BD); el
+            // reenvío además lleva cuota por usuario en el monolito (política verify-email-resend).
+            "/api/v1/auth/verify-email", "verify-email-ip",
+            "/api/v1/auth/verify-email/resend", "verify-email-resend-ip");
 
     private final ReactiveRedisRateLimiter rateLimiter;
     private final GatewayRateLimitProperties properties;
     private final GatewayErrorWriter errorWriter;
+    private final ClientIpResolver ipResolver;
 
     public AuthRateLimitWebFilter(ReactiveRedisRateLimiter rateLimiter,
                                   GatewayRateLimitProperties properties,
-                                  GatewayErrorWriter errorWriter) {
+                                  GatewayErrorWriter errorWriter,
+                                  ClientIpResolver ipResolver) {
         this.rateLimiter = rateLimiter;
         this.properties = properties;
         this.errorWriter = errorWriter;
+        this.ipResolver = ipResolver;
     }
 
     @Override
@@ -57,7 +65,7 @@ public class AuthRateLimitWebFilter implements WebFilter {
         if (policy == null || policy.getWindow() == null) {
             return chain.filter(exchange); // política no configurada: no bloquear
         }
-        return rateLimiter.tryConsumeSliding(policyName, "ip", clientIp(exchange),
+        return rateLimiter.tryConsumeSliding(policyName, "ip", ipResolver.resolve(exchange),
                         policy.getCapacity(), policy.getWindow().toMillis(), policy.isFailOpen())
                 .flatMap(decision -> decision.allowed() ? chain.filter(exchange) : reject(exchange, decision));
     }
@@ -67,12 +75,5 @@ public class AuthRateLimitWebFilter implements WebFilter {
                 .set(HttpHeaders.RETRY_AFTER, Long.toString(decision.retryAfterSeconds()));
         return errorWriter.write(exchange, HttpStatus.TOO_MANY_REQUESTS, GatewayErrorCode.RATE_LIMITED,
                 "Has superado el límite de intentos; reinténtalo más tarde.", null);
-    }
-
-    private static String clientIp(ServerWebExchange exchange) {
-        var remote = exchange.getRequest().getRemoteAddress();
-        return (remote != null && remote.getAddress() != null)
-                ? remote.getAddress().getHostAddress()
-                : "unknown";
     }
 }

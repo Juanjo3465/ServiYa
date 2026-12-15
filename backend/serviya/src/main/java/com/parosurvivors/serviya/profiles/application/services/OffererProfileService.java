@@ -4,9 +4,11 @@ import com.parosurvivors.serviya.profiles.application.dto.command.UpdateOffererP
 import com.parosurvivors.serviya.profiles.application.ports.input.OffererProfileServicePort;
 import com.parosurvivors.serviya.profiles.application.ports.output.OffererProfilePersistencePort;
 import com.parosurvivors.serviya.profiles.domain.OffererProfile;
+import com.parosurvivors.serviya.shared.cache.CacheNames;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -37,6 +39,7 @@ public class OffererProfileService implements OffererProfileServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.OFFERER_SUMMARY, key = "#command.userId()")
     public OffererProfile patchOffererProfile(UpdateOffererProfileCommand command) {
         OffererProfile existing = offererProfilePersistencePort.findByUserId(command.userId())
                 .orElseGet(() -> createOffererProfile(command.userId()));

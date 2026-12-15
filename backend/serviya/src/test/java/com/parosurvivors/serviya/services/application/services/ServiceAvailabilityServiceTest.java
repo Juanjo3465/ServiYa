@@ -2,6 +2,8 @@ package com.parosurvivors.serviya.services.application.services;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
+import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;

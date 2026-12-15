@@ -6,6 +6,7 @@ import com.parosurvivors.serviya.profiles.application.ports.input.UserProfileSer
 import com.parosurvivors.serviya.profiles.application.ports.output.AddressPersistencePort;
 import com.parosurvivors.serviya.profiles.application.ports.output.UserProfilePersistencePort;
 import com.parosurvivors.serviya.profiles.domain.UserProfile;
+import com.parosurvivors.serviya.shared.cache.CacheNames;
 import com.parosurvivors.serviya.shared.events.application.ChatEventPublisher;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.shared.textfilter.application.ports.output.WordFilterPort;
@@ -13,6 +14,7 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -62,6 +64,7 @@ public class UserProfileService implements UserProfileServicePort {
      */
     @Override
     @Transactional
+    @CacheEvict(cacheNames = CacheNames.OFFERER_SUMMARY, key = "#command.userId()")
     public UserProfile patchProfile(UpdateProfileCommand command) {
         UserProfile profile = userProfilePersistencePort.findByUserId(command.userId())
                 .orElseThrow(() -> new ResourceNotFoundException(

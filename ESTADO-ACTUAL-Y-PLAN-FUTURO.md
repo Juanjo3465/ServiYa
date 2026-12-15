@@ -723,6 +723,20 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     emisión de token adaptados (`JwtServiceTest` + claim, `RefreshTokenServiceTest`,
     `UserAuthenticationServiceTest` con envío de verificación en register, `AccountControllerIntegrationTest`);
     `SchemaValidationIT` con V1+V3+V4 contra MySQL real (`validate` verde); ArchUnit (9).
+  - *Deudas menores (cerradas 2026-12-14)*: (a) rate-limit del reenvío — política
+    `verify-email-resend` (cap 3/60m, CLOSED) + `@RateLimit` en `/auth/verify-email/resend` (por usuario);
+    (b) frontend — `VerifyEmailPage` (`/verify-email`) + `authApi.verifyEmail/resendVerificationEmail` +
+    ruta (confirma con `?token=` al abrir; sin token permite reenviar).
+  - *Consistencia cross-servicio (auditoría 2026-12-14)*: al ser M27 un cambio de contrato de auth, se
+    revisaron los 5 servicios. **Gaps reales arreglados en el gateway**: (1) `POST /auth/verify-email` es
+    público (enlace del correo) pero no estaba en el allowlist `permitAll` de `GatewaySecurityConfig` →
+    habría devuelto 401; añadido (el `resend` queda autenticado vía `anyExchange()`, correcto). (2) El
+    mapa exacto de `AuthRateLimitWebFilter` no cubría los nuevos paths; añadidas políticas por IP
+    `verify-email-ip` (20/15m) y `verify-email-resend-ip` (10/60m) + test de regresión. El claim
+    `email_verified` es **aditivo** al JWT: los decoders lo ignoran y el gate de acción vive en el monolito,
+    así que no rompe el contrato JWKS ni requiere cambios en el resto de servicios. **Pendiente futuro**:
+    cuando `identity-service` (hoy stub, sin entidades) asuma la emisión de tokens, deberá emitir el claim
+    `email_verified` y portar `@StrongPassword` + la verificación de correo.
 - **M28 — Audit log transversal** de acciones sensibles/admin (hoy solo existe `report_actions`).
   **✅ RESUELTO (2026-12-14):** ampliada la tabla `security_audit` (T6.1) a audit log transversal vía migración
   `V5__audit_log_transversal.sql` (`event_type` de `ENUM` cerrado a `VARCHAR(40)`, nuevas columnas `actor_id`,
@@ -800,12 +814,16 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 
 **6.5.b — Comportamiento y diseño**
 - **M33 — Problem Details (RFC 9457)** como cuerpo de error estándar (ya citado en el doc de diseño).
-- **M34 — Caché** de datos casi-estáticos (categorías, catálogos de tags, lecturas de métricas);
-  `@Cacheable` y Redis en microservicios. **Candidato prioritario**: la validación `isActive` del
-  usuario que hace `JwtAuthenticationFilter.isActiveUser()` en **cada petición autenticada**
-  (`userReadPort.findById`) — un `SELECT` a MySQL por request que con 2+ instancias se multiplica.
-  Cachear con TTL corto + invalidación al banear/eliminar (evita que `identity` sea cuello de botella
-  síncrono; alinea con la nota de "autenticación distribuida" en §7).
+- **M34 — Caché** de datos casi-estáticos (**PARCIAL-CERRADO en Fase 6 Redis, 2026-12-14**):
+  - **Nota de evolución (rama `api-gateway`):** el candidato original más crítico (`JwtAuthenticationFilter.isActiveUser()`
+    y revalidación de roles contra MySQL por request) **dejó de aplicar en esta arquitectura** porque la
+    autenticación pasó a JWT ES256 stateless validado por JWKS + umbral `auth:min_iat:{userId}` en `redis-coord`
+    (el gateway revoca sesiones al instante sin consultar MySQL).
+  - **Ya implementado (Fase 6 + 6.2):** `redis-cache` (`allkeys-lfu`, sin persistencia) + `RedisCacheConfig`
+    (con circuit breaker independiente `redis-cache`, F6-19) + `CacheSpec` cubriendo `platform-stats` (5m),
+    `categories` (30m), `service-feedback-tags` / `client-feedback-tags` (60m), `geocoding` (24h con clave
+    SHA-256 sin PII + negative caching, cierra parte de **M39**) y `offerer-summary` (3m + evict al editar perfil).
+  - **Estado:** **M34 CERRADO** (futuros cachés se conectan declarando un nuevo bean `CacheSpec`).
 - **M35 — Prevención de doble reserva / motor de agenda**: verificar y, si falta, implementar detección
   de conflicto de horario del oferente (anti-doble-booking, buffers, zona horaria). **Posible gap de
   corrección — verificar en código.**
@@ -943,6 +961,29 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
   > corre el test `@Tag("stubrunner")` con `-Dgroups=stubrunner`); el build normal lo excluye
   > (`excludedGroups=stubrunner`). **REGLA:** al mover el emisor del JWKS a `identity-service` (Fase 8A Slice 1),
   > repuntar el productor del stub a ese servicio y actualizar el job dedicado.
+
+  > **🔎 AUDITORÍA TRANSVERSAL (2026-12-14) — raíz de M42, tras M27.** Se revisaron los 5 servicios contra las
+  > decisiones ya resueltas. **Verificado OK:** CI matrix (5 servicios + frontend); Flyway+`validate` (serviya,
+  > notif, chat; identity comparte esquema y valida; gateway sin BD); `created_at` manual (0 `@CreationTimestamp`
+  > reales); idempotencia adecuada por servicio (serviya kernel `@Idempotent`; chat vía `clientMessageId`; notif
+  > consumidor idempotente); error 4.4/Problem Details reconciliado (ver arriba). **Gaps M27 arreglados en el
+  > gateway** (detallados en M27): allowlist del `verify-email` público + cuotas por IP de los nuevos paths de
+  > auth. **chat `@Version` — ANALIZADO A FONDO 2026-12-14: NO es deuda (retractado el hallazgo inicial).**
+  > El `grep @Version=0` era superficial. Al trazar TODAS las rutas de mutación, el chat protege su estado
+  > concurrente con mecanismos **válidos y, para sus patrones de acceso, preferibles** al bloqueo optimista:
+  > (1) `ConversationEntity` (status/context_status/last_seq) sólo muta en `ApplyRequestStatusService` vía
+  > `findByRequestIdForUpdate` = **SELECT … FOR UPDATE (bloqueo pesimista)** antes de mutar en la misma
+  > transacción; la creación usa **UNIQUE + `ConversationAlreadyExistsException`**. (2) `ParticipantEntity`
+  > (`last_read_seq`) sólo se actualiza con `advanceReadPointer` = **UPDATE condicional monótono**
+  > (`… and lastReadSeq < :seq`), atómico y sin read-modify-write (un bulk `@Modifying` **ignora `@Version`**
+  > de todos modos). (3) `UserDirectoryEntity` es una **proyección event-sourced** (upsert last-writer-wins
+  > alimentada por `USER_REGISTERED/UPDATED`); `@Version` no es la herramienta (lo sería el guardado por
+  > `occurredAt`). `MessageEntity` es append-only. **Conclusión:** añadir `@Version` sería redundante y
+  > potencialmente contraproducente (mezcla con el lock pesimista; drift en bulk updates) y exigiría cambiar
+  > el esquema de otro equipo sin beneficio → **NO se añade**. La convención **B16** se cumple en espíritu
+  > (estado concurrente controlado) mediante otro mecanismo. Pendiente futuro ya registrado: cuando
+  > `identity-service` asuma la emisión de tokens, portar `@StrongPassword` + verificación de correo + claim
+  > `email_verified`.
 
 - **M43 — Endurecimiento de la sesión/refresh contra robo de cookie (mejora futura).** La cookie de refresh
   ya es `HttpOnly; SameSite=Strict; Secure(prod); Path=/api/v1/auth` + rotación + detección de reuso
@@ -1117,7 +1158,7 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
 
 ### 6.6 Adopción de Redis (sustrato de coordinación) — decisiones y aplazamientos (2026-10-10)
 
-> **Fuente de verdad detallada:** `documents/redis/guia-redis-implementacion.md` (guía dedicada, 9 fases,
+> **Fuente de verdad detallada:** `documents/software-architecture/redis/guia-redis-implementacion.md` (guía dedicada, 9 fases,
 > registro de decisiones tipo ADR). Esta sección es el **resumen + tracker de aplazamientos**, para no
 > perder de vista lo postergado. Resuelve la **deuda #1 (M4)** y, por fases, **#6/M13** y **M34**.
 
@@ -1156,16 +1197,28 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
 > (Redis colgado): primeras req ~650ms (2×300ms), breaker abre, resto fast-fail ~20ms, todas 401 (OPEN
 > sigue sirviendo); al recuperar, 429 vuelve a aplicar; arranque con Redis detenido OK.
 >
-> **Fase 5 (observabilidad + pruebas) — slice A ✅ (2026-10-11):** observabilidad **del lado de la
-> aplicación**. Métricas en `/actuator/prometheus` (`micrometer-registry-prometheus`), servido en un
-> **puerto de management separado (9090) NO publicado al host** (solo red interna; adelanta parte de Fase 7;
-> evita filtrar métricas internas por el 8080 público). Métricas: `ratelimit.decision`,
-> `resilience4j.circuitbreaker.*` y **nuevas** `redis.lock.acquire`/`redis.lock.renew`/`redis.lock.release`
-> (ciclo de vida completo del lock; `result=lost` en renew/release → alerta de locks perdidos). Pruebas:
-> contrato Lua + concurrencia ya cubiertos (lock 7 / limiter 7, +test de métricas). **DIFERIDO a Fase 7** (observabilidad externa, elegido en slice A): `redis_exporter` (usuario
-> `monitor`, D-18) + **Prometheus** + **Grafana** + dashboards + alertas, y CI. Sin retrabajo: Prometheus
-> solo scrapea el endpoint ya expuesto.
-> **Siguiente: Fase 6** (caché sobre `redis-cache` — incluye el candidato M34 de cachear `isActive`).
+> **Fase 5 (observabilidad + pruebas) ✅ COMPLETADA (slice A 2026-10-11 + cierre 2026-12-14):**
+> - *Lado aplicación (slice A):* `/actuator/prometheus` en puerto de management separado (`9090`, no publicado al host),
+>   métricas `ratelimit.decision`, `resilience4j.circuitbreaker.*`, `redis.lock.acquire`/`renew`/`release` y
+>   **`redis.lock.held`** (Timer, §3.5). Pruebas de contrato Lua, concurrencia y métricas con Testcontainers (`redis:8.2-alpine`)
+>   ejecutándose en CI (`.github/workflows/ci.yml`).
+> - *Observabilidad externa (cierre 2026-12-14, D-18, integrado sin duplicados):* `redis-exporter` (`oliver006/redis_exporter:v1.66.0-alpine`,
+>   usuario ACL `monitor`, red interna `serviya-redis-net`, sin puertos al host) en `infra/redis/docker-compose.redis.yml`;
+>   Prometheus existente (`docker-compose.yml`, conectado a `default` + `redis-net` y corregido el mount de `prometheus-alerts.yml`)
+>   scrapeando `redis-exporter:9121` (`job=redis-coord`, `redis_up=1`); grupo de alertas `serviya-redis` (7 reglas) añadido en
+>   `prometheus-alerts.yml`; dashboard auto-provisionado `documents/microservicios/observability/dashboards/serviya-redis.json` en Grafana.
+>
+> **Fase 6 (caché sobre `redis-cache`) ✅ COMPLETADA (2026-12-14):**
+> - *Infraestructura (D-12 / D-13):* `infra/redis/conf/cache.conf` (`allkeys-lfu`, sin persistencia), `infra/redis/acl/users.cache.acl.tpl`
+>   (usuario `svc-serviya-cache` restringido a `~cache:serviya:*`, sin `KEYS`), servicio `redis-cache` (`read_only`, `tmpfs /data`,
+>   sin `ports:`) + `redis-cache-exporter` en `infra/redis/docker-compose.redis.yml` y job `redis-cache` en `prometheus.yml`.
+> - *Aplicación (D-10):* `shared/cache/RedisCacheConfig` + `CacheSpec` (patrón modular que pasa `ModuleBoundaryTest`),
+>   `RedisCacheManager` con prefijo `cache:serviya:v1:` (`REDIS_CACHE_KEY_VERSION`), serialización JSON tipada sin `@class`
+>   (`FAIL_ON_UNKNOWN_PROPERTIES=false`), TTL con jitter ±10 %, `BatchStrategies.scan(1000)`, estadísticas habilitadas,
+>   `GracefulCacheErrorHandler` (degrada a BD si `redis-cache` cae) y health por `PING` (`redisCacheHealthIndicator`).
+> - *Primeros cachés:* `platform-stats` (5m ± 10 %) y `categories` (30m ± 10 %, `@CacheEvict` al crear categoría). Verificado
+>   con `RedisCacheConfigTest` (5/5), `ModuleBoundaryTest` y `ServiyaApplicationTests` (15/15 verdes) + smoke en vivo.
+> **Siguiente: Fase 7** (endurecimiento para producción: TLS, gestor de secretos, backups RDB, tuning de host y runbooks).
 >
 > **Merge `main` → `redis` (2026-10-11):** integrados los 46 commits de `main` (fixes B1–B15, F01). 3
 > conflictos resueltos (2 schedulers + `application.yaml`) + 6 archivos auto-mergeados. **Decisión B9:** se

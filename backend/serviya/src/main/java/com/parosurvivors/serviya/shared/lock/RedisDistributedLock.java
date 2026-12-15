@@ -4,11 +4,14 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -53,13 +56,37 @@ public class RedisDistributedLock implements DistributedLock {
         this.meterRegistry = meterRegistry;
     }
 
-    /** Métrica de locks (Fase 5): p. ej. redis.lock.renew{result=lost} alimenta la alerta de locks perdidos. */
+    /** Patrón para detectar sufijos de ID dinámico (numérico o UUID) en nombres de recurso (BK-06). */
+    private static final Pattern DYNAMIC_ID_SUFFIX =
+            Pattern.compile(":(?:\\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$");
+
+    /**
+     * Normaliza el nombre del recurso para etiquetas de métricas (BK-06 / §3.5): elimina IDs dinámicos
+     * (p. ej. {@code proposal:123} → {@code proposal}, {@code order:<uuid>} → {@code order}) para evitar
+     * cardinalidad infinita en Prometheus, conservando nombres finitos como {@code sched:reject-expired-pending}.
+     */
+    public static String metricResourceTag(String resource) {
+        if (resource == null || resource.isBlank()) {
+            return "unknown";
+        }
+        return DYNAMIC_ID_SUFFIX.matcher(resource).replaceFirst("");
+    }
+
+    /** Métrica Counter de locks (renew/release): p. ej. redis.lock.renew{result=lost} alimenta la alerta de locks perdidos. */
     private void metric(String name, String resource, String result) {
         Counter.builder(name)
-                .tag("resource", resource)
+                .tag("resource", metricResourceTag(resource))
                 .tag("result", result)
                 .register(meterRegistry)
                 .increment();
+    }
+
+    /** Métrica Timer de adquisición (BK-11 / §3.5): registra latencia y conteo de tryAcquire/tryAcquireFenced. */
+    private void recordAcquire(Timer.Sample sample, String resource, String result) {
+        sample.stop(Timer.builder("redis.lock.acquire")
+                .tag("resource", metricResourceTag(resource))
+                .tag("result", result)
+                .register(meterRegistry));
     }
 
     /** Clave del lock para un recurso: {@code lock:{<recurso>}} (el hash tag lo mantiene cluster-safe). */
@@ -76,19 +103,20 @@ public class RedisDistributedLock implements DistributedLock {
     public Optional<LockHandle> tryAcquire(String resource, Duration ttl) {
         String token = UUID.randomUUID().toString();
         String ttlMillis = Long.toString(ttl.toMillis());
+        Timer.Sample acquireSample = Timer.start(meterRegistry);
         try {
             Long result = breaker.executeSupplier(
                     () -> redis.execute(ACQUIRE, List.of(lockKey(resource)), token, ttlMillis));
             if (result != null && result == 1L) {
-                metric("redis.lock.acquire", resource, "acquired");
-                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.empty()));
+                recordAcquire(acquireSample, resource, "acquired");
+                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.empty(), Timer.start(meterRegistry)));
             }
-            metric("redis.lock.acquire", resource, "busy");
+            recordAcquire(acquireSample, resource, "busy");
             log.trace("Lock '{}' ocupado; otra instancia lo tiene", resource);
             return Optional.empty();
         } catch (RuntimeException ex) {
             // Fallo cerrado (D-08): sin coordinación no ejecutamos la sección crítica.
-            metric("redis.lock.acquire", resource, "error");
+            recordAcquire(acquireSample, resource, "error");
             log.error("No se pudo adquirir el lock '{}' (Redis no respondió); se omite la operación", resource, ex);
             return Optional.empty();
         }
@@ -98,18 +126,19 @@ public class RedisDistributedLock implements DistributedLock {
     public Optional<LockHandle> tryAcquireFenced(String resource, Duration ttl) {
         String token = UUID.randomUUID().toString();
         String ttlMillis = Long.toString(ttl.toMillis());
+        Timer.Sample acquireSample = Timer.start(meterRegistry);
         try {
             Long fencing = breaker.executeSupplier(
                     () -> redis.execute(ACQUIRE_FENCED, List.of(lockKey(resource), fenceKey(resource)), token, ttlMillis));
             if (fencing != null && fencing > 0L) {
-                metric("redis.lock.acquire", resource, "acquired");
-                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.of(fencing)));
+                recordAcquire(acquireSample, resource, "acquired");
+                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.of(fencing), Timer.start(meterRegistry)));
             }
-            metric("redis.lock.acquire", resource, "busy");
+            recordAcquire(acquireSample, resource, "busy");
             log.trace("Lock '{}' ocupado; otra instancia lo tiene", resource);
             return Optional.empty();
         } catch (RuntimeException ex) {
-            metric("redis.lock.acquire", resource, "error");
+            recordAcquire(acquireSample, resource, "error");
             log.error("No se pudo adquirir el lock '{}' (Redis no respondió); se omite la operación", resource, ex);
             return Optional.empty();
         }
@@ -152,11 +181,14 @@ public class RedisDistributedLock implements DistributedLock {
         private final String resource;
         private final String token;
         private final OptionalLong fencingToken;
+        private final Timer.Sample heldSample;
+        private final AtomicBoolean heldRecorded = new AtomicBoolean(false);
 
-        private RedisLockHandle(String resource, String token, OptionalLong fencingToken) {
+        private RedisLockHandle(String resource, String token, OptionalLong fencingToken, Timer.Sample heldSample) {
             this.resource = resource;
             this.token = token;
             this.fencingToken = fencingToken;
+            this.heldSample = heldSample;
         }
 
         @Override
@@ -181,6 +213,11 @@ public class RedisDistributedLock implements DistributedLock {
 
         @Override
         public void close() {
+            if (heldRecorded.compareAndSet(false, true)) {
+                heldSample.stop(Timer.builder("redis.lock.held")
+                        .tag("resource", metricResourceTag(resource))
+                        .register(meterRegistry));
+            }
             RedisDistributedLock.this.release(resource, token);
         }
     }

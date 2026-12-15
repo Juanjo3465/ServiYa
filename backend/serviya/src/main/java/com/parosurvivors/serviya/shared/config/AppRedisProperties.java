@@ -45,5 +45,7 @@ public class AppRedisProperties {
          * {@code redis-coord} se pone lento. Lo usa {@code coordHotRedisTemplate} (Fase 4, D-07/D-08).
          */
         private Duration hotCommandTimeout = Duration.ofMillis(300);
+        /** Versión del prefijo de claves de caché (p. ej. {@code v1} → {@code cache:serviya:v1:...}). */
+        private String keyVersion = "v1";
     }
 }

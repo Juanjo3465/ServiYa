@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.RedisPassword;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -27,27 +28,36 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 /**
- * Pruebas del rate limiter distribuido contra un Redis real y efímero (Testcontainers). Se SALTA (no
- * falla) sin Docker, para no romper el baseline. Cubre los criterios de aceptación de la Fase 3: rechazo
- * al superar la capacidad, recarga por tasa, concurrencia (nunca más que la capacidad), expiración y
- * modo de fallo OPEN/CLOSED.
+ * Pruebas del rate limiter distribuido contra un Redis real y efímero (Testcontainers) con
+ * configuración equivalente a {@code coord.conf} y ACL {@code svc-serviya-coord} ({@code default off}, BK-10).
  */
 @Testcontainers(disabledWithoutDocker = true)
 class RedisRateLimiterTest {
 
     @Container
     static final GenericContainer<?> REDIS =
-            new GenericContainer<>(DockerImageName.parse("redis:8.2-alpine")).withExposedPorts(6379);
+            new GenericContainer<>(DockerImageName.parse("redis:8.2.10-alpine"))
+                    .withCopyFileToContainer(
+                            MountableFile.forClasspathResource("redis-test/coord.test.conf"),
+                            "/usr/local/etc/redis/redis.conf")
+                    .withCopyFileToContainer(
+                            MountableFile.forClasspathResource("redis-test/users.coord.test.acl"),
+                            "/usr/local/etc/redis/users.acl")
+                    .withCommand("redis-server", "/usr/local/etc/redis/redis.conf")
+                    .withExposedPorts(6379);
 
     static LettuceConnectionFactory factory;
     static StringRedisTemplate redis;
 
     @BeforeAll
     static void setUp() {
-        factory = new LettuceConnectionFactory(
-                new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        RedisStandaloneConfiguration cfg = new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379));
+        cfg.setUsername("svc-serviya-coord");
+        cfg.setPassword(RedisPassword.of("test-coord-secret"));
+        factory = new LettuceConnectionFactory(cfg);
         factory.afterPropertiesSet();
         factory.start();
         redis = new StringRedisTemplate(factory);
@@ -159,10 +169,12 @@ class RedisRateLimiterTest {
 
         limiter.tryConsume("swttl", "ip", "ttl");
         String key = RedisRateLimiter.key("ip", "ttl", "swttl");
-        assertThat(redis.hasKey(key)).isTrue();
+        // Usamos getExpire (PTTL, permitido por el ACL mínimo de svc-serviya-coord, que no tiene EXISTS):
+        // > 0 indica clave viva con TTL; -2 indica clave inexistente/expirada.
+        assertThat(redis.getExpire(key, TimeUnit.MILLISECONDS)).isPositive();
 
         Thread.sleep(500); // pasada la ventana + PEXPIRE
-        assertThat(redis.hasKey(key)).isFalse();
+        assertThat(redis.getExpire(key, TimeUnit.MILLISECONDS)).isEqualTo(-2L);
     }
 
     @Test
@@ -186,14 +198,42 @@ class RedisRateLimiterTest {
         try {
             StringRedisTemplate deadTpl = new StringRedisTemplate(dead);
             deadTpl.afterPropertiesSet();
-            RedisRateLimiter limiter = limiterWith(deadTpl, Map.of(
+            SimpleMeterRegistry failRegistry = new SimpleMeterRegistry();
+            RateLimitProperties failProps = new RateLimitProperties();
+            failProps.setEnabled(true);
+            failProps.setPolicies(Map.of(
                     "open", policy(Algorithm.SLIDING_WINDOW, 5, Duration.ofMinutes(1), 0, FailureMode.OPEN),
                     "closed", policy(Algorithm.SLIDING_WINDOW, 5, Duration.ofMinutes(1), 0, FailureMode.CLOSED)));
+            RedisRateLimiter limiter = new RedisRateLimiter(
+                    deadTpl, failProps, failRegistry, CircuitBreakerRegistry.ofDefaults());
 
             assertThat(limiter.tryConsume("open", "ip", "x").allowed()).isTrue();    // OPEN deja pasar
             assertThat(limiter.tryConsume("closed", "ip", "x").allowed()).isFalse(); // CLOSED rechaza
+            assertThat(failRegistry.get("ratelimit.decision").tag("policy", "open").tag("result", "error_open").counter().count())
+                    .isEqualTo(1.0);
+            assertThat(failRegistry.get("ratelimit.decision").tag("policy", "closed").tag("result", "error_closed").counter().count())
+                    .isEqualTo(1.0);
         } finally {
             dead.destroy();
         }
+    }
+
+    @Test
+    void emiteMetricasDeDecisionAllowedYRejected() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        RateLimitProperties props = new RateLimitProperties();
+        props.setEnabled(true);
+        props.setPolicies(Map.of(
+                "m-sw", policy(Algorithm.SLIDING_WINDOW, 2, Duration.ofMinutes(1), 0, FailureMode.CLOSED)));
+        RedisRateLimiter limiter = new RedisRateLimiter(redis, props, registry, CircuitBreakerRegistry.ofDefaults());
+
+        assertThat(limiter.tryConsume("m-sw", "ip", "metrics-1").allowed()).isTrue();
+        assertThat(limiter.tryConsume("m-sw", "ip", "metrics-1").allowed()).isTrue();
+        assertThat(limiter.tryConsume("m-sw", "ip", "metrics-1").allowed()).isFalse();
+
+        assertThat(registry.get("ratelimit.decision").tag("policy", "m-sw").tag("result", "allowed").counter().count())
+                .isEqualTo(2.0);
+        assertThat(registry.get("ratelimit.decision").tag("policy", "m-sw").tag("result", "rejected").counter().count())
+                .isEqualTo(1.0);
     }
 }

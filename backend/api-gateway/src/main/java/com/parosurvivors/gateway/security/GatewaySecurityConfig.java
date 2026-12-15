@@ -8,6 +8,8 @@ import com.parosurvivors.gateway.error.GatewayAuthenticationEntryPoint;
 import com.parosurvivors.gateway.error.GatewayErrorWriter;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,12 +68,13 @@ public class GatewaySecurityConfig {
     }
 
     /**
-     * Circuit breaker de {@code redis-coord} para el chequeo de {@code min_iat}: abre rápido ante fallos
-     * (5 llamadas, &gt;50% error) y se mantiene abierto 5 s antes de tantear media-apertura, de modo que un
-     * {@code redis-coord} caído se corta al instante en el hot-path en vez de pagar el timeout por request.
+     * Circuit breaker de {@code redis-coord} para el chequeo de {@code min_iat} y rate limiting: abre rápido
+     * ante fallos (5 llamadas, &gt;50% error) y se mantiene abierto 5 s antes de tantear media-apertura.
+     * Se crea vía {@link CircuitBreakerRegistry} enlazado a Micrometer ({@link TaggedCircuitBreakerMetrics},
+     * BK-03) para exponer {@code resilience4j_circuitbreaker_state{name="redis-coord",...}} a Prometheus.
      */
     @Bean
-    public CircuitBreaker redisCoordCircuitBreaker() {
+    public CircuitBreakerRegistry redisCoordCircuitBreakerRegistry(MeterRegistry meters) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
                 .slidingWindowSize(10)
@@ -79,7 +82,14 @@ public class GatewaySecurityConfig {
                 .failureRateThreshold(50f)
                 .waitDurationInOpenState(Duration.ofSeconds(5))
                 .build();
-        return CircuitBreaker.of("redis-coord", config);
+        CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(config);
+        TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(registry).bindTo(meters);
+        return registry;
+    }
+
+    @Bean
+    public CircuitBreaker redisCoordCircuitBreaker(CircuitBreakerRegistry redisCoordCircuitBreakerRegistry) {
+        return redisCoordCircuitBreakerRegistry.circuitBreaker("redis-coord");
     }
 
     /**
@@ -152,6 +162,8 @@ public class GatewaySecurityConfig {
                         // Kubernetes, así que se deja sin auth (T6.23 + Lab 05/06). En el puerto público 8080
                         // no hay actuator montado, así que no expone nada al borde.
                         .pathMatchers("/actuator/**").permitAll()
+                        // Fallback de los circuit breakers: solo se alcanza por forward: interno, nunca desde fuera.
+                        .pathMatchers("/__fallback/**").denyAll()
                         // WebSocket del chat: lo autentica el chat-service con un ticket de un solo uso en la
                         // query (los navegadores no pueden poner Authorization en el handshake WS), así que el
                         // borde lo deja pasar. Va ANTES de /api/chat/** para no exigirle Bearer. El JWKS NO se
@@ -166,7 +178,10 @@ public class GatewaySecurityConfig {
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/password-reset",
                                 "/api/v1/auth/password-reset/validate",
-                                "/api/v1/auth/password-reset/confirm").permitAll()
+                                "/api/v1/auth/password-reset/confirm",
+                                // M27: confirmar email es público (el enlace del correo se abre sin sesión).
+                                // El reenvío (/verify-email/resend) NO va aquí: requiere JWT -> anyExchange().
+                                "/api/v1/auth/verify-email").permitAll()
                         .pathMatchers(HttpMethod.GET,
                                 "/api/v1/services",
                                 "/api/v1/services/*",

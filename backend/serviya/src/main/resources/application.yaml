@@ -109,8 +109,9 @@ app:
       username: ${REDIS_CACHE_USER:}
       password: ${REDIS_CACHE_PASSWORD:}
       ssl: ${REDIS_CACHE_SSL:false}
-      timeout: ${REDIS_CACHE_TIMEOUT:1s}
+      timeout: ${REDIS_CACHE_TIMEOUT:300ms}
       connect-timeout: ${REDIS_CACHE_CONNECT_TIMEOUT:2s}
+      key-version: ${REDIS_CACHE_KEY_VERSION:v1}
   # Rate limiting distribuido (deuda #6 / M13). Políticas en config (no en código) para ajustarlas sin
   # recompilar. algorithm: TOKEN_BUCKET (techo global, admite ráfaga) | SLIDING_WINDOW (exacto, sin
   # ráfaga de borde, para auth/costosos). failure-mode: OPEN (deja pasar si Redis cae) | CLOSED (rechaza).
@@ -133,6 +134,9 @@ app:
       profile-photo:     { algorithm: SLIDING_WINDOW, capacity: 10, window: 60m, failure-mode: CLOSED }
       address-verify:    { algorithm: SLIDING_WINDOW, capacity: 20, window: 60m, failure-mode: CLOSED }
       account-security:  { algorithm: SLIDING_WINDOW, capacity: 5, window: 15m, failure-mode: CLOSED }
+      # M27: reenvío del correo de verificación, por usuario autenticado. CLOSED: protege el envío de
+      # correo (coste real + evita usarlo para spamear una bandeja). Pocas al día bastan.
+      verify-email-resend: { algorithm: SLIDING_WINDOW, capacity: 3, window: 60m, failure-mode: CLOSED }
       # --- Nivel 2 (lecturas públicas pesadas), por ip. OPEN.
       search:            { algorithm: SLIDING_WINDOW, capacity: 60, window: 1m, failure-mode: OPEN }
       stats:             { algorithm: SLIDING_WINDOW, capacity: 30, window: 1m, failure-mode: OPEN }
@@ -162,6 +166,18 @@ resilience4j:
         wait-duration-in-open-state: 10s            # abierto: 10s de fail-fast antes de volver a probar
         permitted-number-of-calls-in-half-open-state: 3   # en half-open deja 3 pruebas; si pasan, cierra
         automatic-transition-from-open-to-half-open-enabled: true  # pasa a half-open por tiempo aunque no llegue tráfico
+      # Circuit breaker INDEPENDIENTE para redis-cache (F6-19): nunca comparte estado con redis-coord.
+      redis-cache:
+        register-health-indicator: false
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 300ms
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
 
 management:
   # Puerto de management SEPARADO y NO publicado al host (Fase 5): docker-compose solo expone el 8080,
@@ -186,7 +202,7 @@ management:
       # Doble defensa: aunque esté en el puerto no publicado, se mantiene el mínimo de detalle.
       group:
         redis:
-          include: redis
+          include: redis,redisCache
           show-details: when_authorized
 
 # Filtro de palabras (RNF-006): se censuran en todo texto libre antes de persistir

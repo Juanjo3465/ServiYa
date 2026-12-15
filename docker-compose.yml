@@ -29,6 +29,18 @@ services:
       REDIS_COORD_PORT: ${REDIS_COORD_PORT:-6379}
       REDIS_COORD_USER: svc-gateway-coord
       REDIS_COORD_PASSWORD: ${REDIS_SVC_GATEWAY_COORD_PASSWORD:-}
+      # Borde: IP real del cliente detrás del nginx del frontend (X-Real-IP solo desde estos rangos).
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7}
+      # WAF integrado (BLOCK | DETECT) + auto-baneo por reincidencia (estado en redis-coord, claves rl:*).
+      WAF_MODE: ${WAF_MODE:-BLOCK}
+      WAF_AUTO_BAN_STRIKES: ${WAF_AUTO_BAN_STRIKES:-5}
+      WAF_AUTO_BAN_DURATION: ${WAF_AUTO_BAN_DURATION:-15m}
+      # Throttling sobre el balde api-default: frena por debajo del 25 % de tokens, 429 al vaciarse.
+      THROTTLE_ENABLED: ${THROTTLE_ENABLED:-true}
+      THROTTLE_MAX_DELAY: ${THROTTLE_MAX_DELAY:-1500ms}
+      # Reliability: time limiter por servicio de destino (circuit breaker + fallback 503).
+      GATEWAY_TIMEOUT_MONOLITH: ${GATEWAY_TIMEOUT_MONOLITH:-20s}
+      GATEWAY_TIMEOUT_DEFAULT: ${GATEWAY_TIMEOUT_DEFAULT:-5s}
     depends_on:
       - backend
       - notifications-service
@@ -91,6 +103,12 @@ services:
       REDIS_COORD_USER: ${REDIS_COORD_USER:-svc-serviya-coord}
       REDIS_COORD_PASSWORD: ${REDIS_COORD_PASSWORD:-}
       REDIS_COORD_SSL: ${REDIS_COORD_SSL:-false}
+      # Redis cache (Fase 6). Instancia separada (allkeys-lfu, sin persistencia). Degrada con CacheErrorHandler si cae.
+      REDIS_CACHE_HOST: ${REDIS_CACHE_HOST:-redis-cache}
+      REDIS_CACHE_PORT: ${REDIS_CACHE_PORT:-6379}
+      REDIS_CACHE_USER: ${REDIS_CACHE_USER:-svc-serviya-cache}
+      REDIS_CACHE_PASSWORD: ${REDIS_CACHE_PASSWORD:-}
+      REDIS_CACHE_SSL: ${REDIS_CACHE_SSL:-false}
       # M5: backend de almacenamiento de fotos. Default 'local' (disco del contenedor) => sin cambio de
       # comportamiento. Para externalizar a MinIO: STORAGE_TYPE=s3 + levantar el profile 'minio' (que
       # aprovisiona el bucket serviya-uploads y el usuario serviya). Estado compartible entre réplicas.
@@ -398,9 +416,9 @@ services:
       # (nunca se versiona la clave).
       - frontend_certs:/etc/nginx/certs
 
-  # --- Observabilidad (Fase 6, T6.23) ---------------------------------------------------------------
-  # Prometheus scrapea /actuator/prometheus de monolito, gateway y notif por su puerto de gestión interno
-  # (9090, no publicado) y evalúa las reglas de observability/prometheus-alerts.yml. UI en el host :9091.
+  # --- Observabilidad (Fase 6 auth T6.23 + Fase 5 Redis D-18) ---------------------------------------
+  # Prometheus scrapea /actuator/prometheus de los servicios Java por su puerto de gestión interno (9090)
+  # y redis-exporter:9121 (en serviya-redis-net), y evalúa las reglas de prometheus-alerts.yml. UI :9091.
   prometheus:
     image: prom/prometheus:v2.54.1
     container_name: serviya-prometheus
@@ -413,6 +431,9 @@ services:
       - prometheus_data:/prometheus
     ports:
       - "9091:9090"   # host 9091 -> Prometheus 9090 (el 9090 interno es el puerto de gestión de los servicios)
+    networks:
+      - default
+      - redis-net
     restart: unless-stopped
 
   # Grafana visualiza las métricas; se autoconfigura contra Prometheus (grafana-datasource.yml). UI :3000.
