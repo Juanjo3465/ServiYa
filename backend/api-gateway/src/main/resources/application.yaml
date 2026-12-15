@@ -94,6 +94,10 @@ serviya:
       reset-ip:          { capacity: 5,  window: 15m, fail-open: false }
       reset-validate-ip: { capacity: 20, window: 15m, fail-open: false }
       reset-confirm-ip:  { capacity: 10, window: 15m, fail-open: false }
+      # M27 — verificación de email, por IP. confirm público (como reset-confirm); resend requiere JWT y
+      # además lleva cuota por usuario en el monolito, aquí solo frena un flood anónimo. fail-open: false.
+      verify-email-ip:        { capacity: 20, window: 15m, fail-open: false }
+      verify-email-resend-ip: { capacity: 10, window: 60m, fail-open: false }
 
 management:
   # Puerto de gestión SEPARADO y NO publicado al host (como el monolito y notif): así /prometheus y el

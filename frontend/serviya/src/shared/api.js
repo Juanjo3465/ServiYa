@@ -185,9 +185,17 @@ export const authApi = {
     // 2) Valida el token del enlace (lanza si es inválido/expirado).
     validateResetToken: (token) =>
         request('/api/v1/auth/password-reset/validate', { method: 'POST', body: { token } }),
-    // 3) Confirma la nueva contraseña (mínimo 8 caracteres).
+    // 3) Confirma la nueva contraseña (política de fortaleza: ver backend @StrongPassword).
     confirmPasswordReset: (token, newPassword) =>
         request('/api/v1/auth/password-reset/confirm', { method: 'POST', body: { token, newPassword } }),
+
+    // M27 — verificación de email por enlace de un solo uso.
+    // Confirma el correo con el token del enlace (204 ok / 409 inválido-expirado-usado).
+    verifyEmail: (token) =>
+        request('/api/v1/auth/verify-email', { method: 'POST', body: { token } }),
+    // Reenvía el correo de verificación al usuario autenticado (202; no-op si ya está verificado).
+    resendVerificationEmail: () =>
+        request('/api/v1/auth/verify-email/resend', { method: 'POST', auth: true }),
 };
 
 export const profileApi = {

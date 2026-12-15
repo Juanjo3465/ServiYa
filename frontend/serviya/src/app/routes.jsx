@@ -4,7 +4,7 @@ import { ErrorPage } from "./ErrorPage";
 import { ProtectedRoute } from "../shared/components/ProtectedRoute";
 
 import { HomePage, SearchPage, ServiceDetailPage, OffererServicesPage, OffererServiceDetailPage, AvailabilityPage } from "../modules/services";
-import { LoginPage, RegisterPage, RecoverPasswordPage, ResetPasswordPage } from "../modules/users";
+import { LoginPage, RegisterPage, RecoverPasswordPage, ResetPasswordPage, VerifyEmailPage } from "../modules/users";
 import { ProfilePage, OffererProfilePage } from "../modules/profiles";
 import {
     ClientDashboardPage,
@@ -38,6 +38,7 @@ export const router = createBrowserRouter([
             { path: "register", ...page(<RegisterPage />) },
             { path: "recover", ...page(<RecoverPasswordPage />) },
             { path: "reset-password", ...page(<ResetPasswordPage />) },
+            { path: "verify-email", ...page(<VerifyEmailPage />) },
             { path: "services", ...page(<SearchPage />) },
             { path: "services/:id", ...page(<ServiceDetailPage />) },
             { path: "offerers/:id", ...page(<OffererProfilePage />) },

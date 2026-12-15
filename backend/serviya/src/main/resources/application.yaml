@@ -133,6 +133,9 @@ app:
       profile-photo:     { algorithm: SLIDING_WINDOW, capacity: 10, window: 60m, failure-mode: CLOSED }
       address-verify:    { algorithm: SLIDING_WINDOW, capacity: 20, window: 60m, failure-mode: CLOSED }
       account-security:  { algorithm: SLIDING_WINDOW, capacity: 5, window: 15m, failure-mode: CLOSED }
+      # M27: reenvío del correo de verificación, por usuario autenticado. CLOSED: protege el envío de
+      # correo (coste real + evita usarlo para spamear una bandeja). Pocas al día bastan.
+      verify-email-resend: { algorithm: SLIDING_WINDOW, capacity: 3, window: 60m, failure-mode: CLOSED }
       # --- Nivel 2 (lecturas públicas pesadas), por ip. OPEN.
       search:            { algorithm: SLIDING_WINDOW, capacity: 60, window: 1m, failure-mode: OPEN }
       stats:             { algorithm: SLIDING_WINDOW, capacity: 30, window: 1m, failure-mode: OPEN }

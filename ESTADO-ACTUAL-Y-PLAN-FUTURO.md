@@ -723,6 +723,20 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     emisión de token adaptados (`JwtServiceTest` + claim, `RefreshTokenServiceTest`,
     `UserAuthenticationServiceTest` con envío de verificación en register, `AccountControllerIntegrationTest`);
     `SchemaValidationIT` con V1+V3+V4 contra MySQL real (`validate` verde); ArchUnit (9).
+  - *Deudas menores (cerradas 2026-12-14)*: (a) rate-limit del reenvío — política
+    `verify-email-resend` (cap 3/60m, CLOSED) + `@RateLimit` en `/auth/verify-email/resend` (por usuario);
+    (b) frontend — `VerifyEmailPage` (`/verify-email`) + `authApi.verifyEmail/resendVerificationEmail` +
+    ruta (confirma con `?token=` al abrir; sin token permite reenviar).
+  - *Consistencia cross-servicio (auditoría 2026-12-14)*: al ser M27 un cambio de contrato de auth, se
+    revisaron los 5 servicios. **Gaps reales arreglados en el gateway**: (1) `POST /auth/verify-email` es
+    público (enlace del correo) pero no estaba en el allowlist `permitAll` de `GatewaySecurityConfig` →
+    habría devuelto 401; añadido (el `resend` queda autenticado vía `anyExchange()`, correcto). (2) El
+    mapa exacto de `AuthRateLimitWebFilter` no cubría los nuevos paths; añadidas políticas por IP
+    `verify-email-ip` (20/15m) y `verify-email-resend-ip` (10/60m) + test de regresión. El claim
+    `email_verified` es **aditivo** al JWT: los decoders lo ignoran y el gate de acción vive en el monolito,
+    así que no rompe el contrato JWKS ni requiere cambios en el resto de servicios. **Pendiente futuro**:
+    cuando `identity-service` (hoy stub, sin entidades) asuma la emisión de tokens, deberá emitir el claim
+    `email_verified` y portar `@StrongPassword` + la verificación de correo.
 - **M28 — Audit log transversal** de acciones sensibles/admin (hoy solo existe `report_actions`).
 - **M29 — MFA para admins** + bloqueo progresivo en login (complementa el rate limiting).
 - **M30 — Validación consistente**: activar `@Valid` donde falta (slots), validar formatos
@@ -900,6 +914,20 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
   > corre el test `@Tag("stubrunner")` con `-Dgroups=stubrunner`); el build normal lo excluye
   > (`excludedGroups=stubrunner`). **REGLA:** al mover el emisor del JWKS a `identity-service` (Fase 8A Slice 1),
   > repuntar el productor del stub a ese servicio y actualizar el job dedicado.
+
+  > **🔎 AUDITORÍA TRANSVERSAL (2026-12-14) — raíz de M42, tras M27.** Se revisaron los 5 servicios contra las
+  > decisiones ya resueltas. **Verificado OK:** CI matrix (5 servicios + frontend); Flyway+`validate` (serviya,
+  > notif, chat; identity comparte esquema y valida; gateway sin BD); `created_at` manual (0 `@CreationTimestamp`
+  > reales); idempotencia adecuada por servicio (serviya kernel `@Idempotent`; chat vía `clientMessageId`; notif
+  > consumidor idempotente); error 4.4/Problem Details reconciliado (ver arriba). **Gaps M27 arreglados en el
+  > gateway** (detallados en M27): allowlist del `verify-email` público + cuotas por IP de los nuevos paths de
+  > auth. **HALLAZGO ABIERTO (equipo de chat):** `ConversationEntity`/`ParticipantEntity`/`UserDirectoryEntity`
+  > **no llevan `@Version`** pese a tener estado mutable concurrente (`last_read_seq`, `context_status`,
+  > `archived_at`, `display_name`…), contra la convención **B16**. `MessageEntity` queda **exento** (append-only,
+  > todo `updatable=false`). No se modificó: es servicio de otro equipo y exige columna `version` en su `V1`
+  > (o nueva migración) + `@Version` en 3 entidades → **decidir con el equipo de chat**. Pendiente futuro ya
+  > registrado: cuando `identity-service` asuma la emisión de tokens, portar `@StrongPassword` + verificación de
+  > correo + claim `email_verified`.
 
 - **M43 — Endurecimiento de la sesión/refresh contra robo de cookie (mejora futura).** La cookie de refresh
   ya es `HttpOnly; SameSite=Strict; Secure(prod); Path=/api/v1/auth` + rotación + detección de reuso
