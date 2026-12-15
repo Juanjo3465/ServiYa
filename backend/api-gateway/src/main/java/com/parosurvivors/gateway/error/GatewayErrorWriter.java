@@ -19,7 +19,10 @@ import reactor.core.publisher.Mono;
 public final class GatewayErrorWriter {
 
     public static final String CORRELATION_ID_HEADER = "X-Request-Id";
-    /** Métrica T6.2: tasa de errores de auth del borde por estado y código (401/403/429). */
+    /**
+     * Métrica T6.2: tasa de errores del borde por estado y código (401/403/429, y también 403 WAF_BLOCKED,
+     * 413 y 503 SERVICE_UNAVAILABLE). Las alertas existentes filtran por {@code status}, así que no cambian.
+     */
     private static final String METRIC = "gateway.auth.error";
 
     private final ObjectMapper objectMapper;

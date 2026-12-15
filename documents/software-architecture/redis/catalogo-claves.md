@@ -47,6 +47,8 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 | `rl:v1:{email:<email>}:reset-email` | coord | zset | 60 min | password-reset per email | v1 |
 | `rl:v1:{ip:<addr>}:reset-validate-ip` | coord | zset | 15 min | validate reset token | v1 |
 | `rl:v1:{ip:<addr>}:reset-confirm-ip` | coord | zset | 15 min | confirm reset | v1 |
+| `rl:v1:{ip:<addr>}:waf-strikes` | coord | zset | 10 min | gateway WAF: blocks per IP (auto-ban window, `waf_strike.lua`) | v1 |
+| `rl:v1:{ip:<addr>}:waf-ban` | coord | hash (`until`) | 15 min | gateway WAF: temporary ban of a repeat offender (`waf_ban_check.lua`) | v1 |
 | `rl:v1:{user:<id>}:request-write` | coord | zset | 10 min | requests (notify) | v1 |
 | `rl:v1:{user:<id>}:proposal-write` | coord | zset | 15 min | proposals (notify) | v1 |
 | `rl:v1:{user:<id>}:service-write` | coord | zset | 60 min | create/edit service (multipart) | v1 |

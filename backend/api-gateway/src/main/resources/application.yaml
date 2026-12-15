@@ -5,6 +5,23 @@ spring:
     gateway:
       server:
         webflux:
+          # Retry ACOTADO (Reliability): solo métodos idempotentes (GET/HEAD) y solo ante errores de conexión
+          # (IOException: refused/reset, p. ej. un Pod reiniciándose o el failover active→spare). Nunca POST/PUT/
+          # PATCH/DELETE (no idempotentes: duplicarían efectos) ni por status 5xx (series vacía), ni por timeout
+          # (duplicaría la espera). Backoff exponencial 100 ms → 400 ms. Se reutiliza en cada ruta HTTP.
+          x-idempotent-retry: &idempotent-retry
+            name: Retry
+            args:
+              retries: ${GATEWAY_RETRY_ATTEMPTS:2}
+              methods: GET,HEAD
+              series:
+              statuses:
+              exceptions: java.io.IOException
+              backoff:
+                firstBackoff: 100ms
+                maxBackoff: 400ms
+                factor: 2
+                basedOnPreviousValue: false
           # ORDEN = prioridad: las rutas de servicios extraídos van ANTES del comodín del monolito.
           routes:
             # --- chat-service (greenfield, documento documents/microservicios/chat) ---
@@ -20,18 +37,42 @@ spring:
               order: -10
               predicates:
                 - Path=/api/chat/**
+              filters:
+                # Reliability (circuit breaker + time limiter + retry): ver "resilience4j" abajo y FallbackController.
+                # El CircuitBreaker va PRIMERO ⇒ envuelve al Retry: el breaker ve un único resultado tras reintentar.
+                # Solo cuentan como fallo los errores de transporte y los timeouts (no los 5xx de negocio, que
+                # algunos servicios devuelven a propósito con su propio código).
+                - name: CircuitBreaker
+                  args:
+                    name: chat-service
+                    fallbackUri: forward:/__fallback/chat-service
+                - *idempotent-retry
             # --- notifications-service (extraído, ESTADO §7.4 paso 1) ---
             - id: notifications-service
               uri: ${NOTIFICATIONS_SERVICE_URI:http://localhost:8082}
               order: 0
               predicates:
                 - Path=/api/v1/notifications,/api/v1/notifications/**,/api/v1/notification-channels
+              filters:
+                # Reliability: circuit breaker + time limiter + retry (ver ruta chat-service).
+                - name: CircuitBreaker
+                  args:
+                    name: notifications-service
+                    fallbackUri: forward:/__fallback/notifications-service
+                - *idempotent-retry
             # --- monolito (todo lo que aún no se ha extraído) ---
             - id: monolith
               uri: ${MONOLITH_URI:http://localhost:8079}
               order: 100
               predicates:
                 - Path=/**
+              filters:
+                # Reliability: circuit breaker + time limiter + retry (ver ruta chat-service).
+                - name: CircuitBreaker
+                  args:
+                    name: monolith
+                    fallbackUri: forward:/__fallback/monolith
+                - *idempotent-retry
           # El filtro que retira Origin para las rutas normales (evita duplicar CORS) vive en
           # OriginHeaderFilter: debe PRESERVAR Origin en el handshake WebSocket del chat, que
           # valida el origen. No usar el default-filter RemoveRequestHeader=Origin.
@@ -52,6 +93,7 @@ spring:
                 allowed-origins: ${GATEWAY_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081}
                 allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
                 allowed-headers: "*"
+                exposed-headers: RateLimit-Limit,RateLimit-Remaining,X-Throttle-Delay-Ms,Retry-After
                 allow-credentials: true
           httpclient:
             connect-timeout: 2000
@@ -70,6 +112,46 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
 
+# ---------------------------------------------------------------------------------------------------------
+# Reliability — Circuit Breaker + Time Limiter por servicio de destino (rutas HTTP; el WebSocket no lleva).
+# Un servicio que falla o se cuelga deja de recibir tráfico durante wait-duration (fail fast, 503 inmediato
+# desde FallbackController) y se tantea en HALF_OPEN con unas pocas llamadas antes de cerrarse. Aísla fallos:
+# caer notifications-service no degrada al monolito ni al chat. Métricas resilience4j_circuitbreaker_* en
+# /actuator/prometheus (puerto de gestión).
+# ---------------------------------------------------------------------------------------------------------
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: ${GATEWAY_CB_WINDOW:20}
+        minimum-number-of-calls: ${GATEWAY_CB_MIN_CALLS:10}
+        failure-rate-threshold: ${GATEWAY_CB_FAILURE_RATE:50}
+        # Llamadas lentas también abren el breaker (servicio vivo pero saturado).
+        slow-call-duration-threshold: ${GATEWAY_CB_SLOW_CALL:5s}
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: ${GATEWAY_CB_OPEN_WAIT:10s}
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+    instances:
+      monolith:
+        base-config: default
+        # El monolito sirve subidas/descargas de fotos (timelimiter 20s): umbral lento más holgado que 5s.
+        slow-call-duration-threshold: ${GATEWAY_CB_SLOW_CALL_MONOLITH:10s}
+      notifications-service: { base-config: default }
+      chat-service: { base-config: default }
+  # Tiempo máximo de la llamada completa al servicio (incluye subir el cuerpo y bajar la respuesta). El monolito
+  # sirve fotos/subidas: más holgado. Debe ser < spring.cloud.gateway...httpclient.response-timeout (30 s).
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: ${GATEWAY_TIMEOUT_DEFAULT:5s}
+        cancel-running-future: true
+    instances:
+      monolith: { timeout-duration: "${GATEWAY_TIMEOUT_MONOLITH:20s}" }
+      notifications-service: { base-config: default }
+      chat-service: { base-config: default }
+
 # Validación del access token ES256 (Fase 3). El JWKS se lee del emisor por la red interna (no público).
 # Carga perezosa de claves ⇒ el gateway arranca aunque el JWKS no esté disponible todavía (T3.12).
 serviya:
@@ -86,6 +168,14 @@ serviya:
     api-default:
       capacity: ${RATE_LIMIT_API_DEFAULT_CAPACITY:200}
       refill-per-second: ${RATE_LIMIT_API_DEFAULT_REFILL:5}
+    # Throttling integrado con el MISMO balde api-default (AdaptiveThrottle): por debajo del 25 % de tokens la
+    # petición se retrasa de forma lineal hasta max-delay; con 0 tokens, 429. Si hay más de
+    # max-concurrent-delayed peticiones esperando en esta instancia, se rechaza al momento (load shedding).
+    throttle:
+      enabled: ${THROTTLE_ENABLED:true}
+      soft-limit-ratio: ${THROTTLE_SOFT_LIMIT_RATIO:0.25}
+      max-delay: ${THROTTLE_MAX_DELAY:1500ms}
+      max-concurrent-delayed: ${THROTTLE_MAX_CONCURRENT_DELAYED:200}
     # Cuotas de auth por IP (ventana deslizante) portadas del monolito (T4.9/P3.7). login OPEN (prima la
     # disponibilidad del acceso); registro/reset CLOSED (abuso/coste/Brevo). reset-email sigue en el monolito.
     auth:
@@ -94,6 +184,24 @@ serviya:
       reset-ip:          { capacity: 5,  window: 15m, fail-open: false }
       reset-validate-ip: { capacity: 20, window: 15m, fail-open: false }
       reset-confirm-ip:  { capacity: 10, window: 15m, fail-open: false }
+  # IP real del cliente (ClientIpResolver): X-Real-IP / X-Forwarded-For solo se creen si el salto inmediato está
+  # en estos rangos (el nginx del frontend, el Ingress/NodePort de k8s). Ajustar en prod a los proxies reales.
+  edge:
+    trusted-proxies: ${GATEWAY_TRUSTED_PROXIES:10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7}
+  # WAF integrado en el gateway (WafWebFilter): primer control del borde tras el correlation id.
+  waf:
+    enabled: ${WAF_ENABLED:true}
+    # BLOCK = 403 WAF_BLOCKED; DETECT = solo log + métrica gateway.waf.match (para afinar falsos positivos).
+    mode: ${WAF_MODE:BLOCK}
+    inspect-body: ${WAF_INSPECT_BODY:true}
+    max-body-size: ${WAF_MAX_BODY_SIZE:256KB}
+    auto-ban:
+      enabled: ${WAF_AUTO_BAN_ENABLED:true}
+      strikes: ${WAF_AUTO_BAN_STRIKES:5}
+      window: ${WAF_AUTO_BAN_WINDOW:10m}
+      duration: ${WAF_AUTO_BAN_DURATION:15m}
+  resilience:
+    fallback-retry-after: ${GATEWAY_FALLBACK_RETRY_AFTER:10s}
 
 management:
   # Puerto de gestión SEPARADO y NO publicado al host (como el monolito y notif): así /prometheus y el
