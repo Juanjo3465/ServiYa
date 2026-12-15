@@ -52,7 +52,7 @@ class JwtDecoderTokenContractTest {
 
     @Test
     void acceptsValidEs256Token() {
-        String token = validClaims().signWith(keys.privateKey(), Jwts.SIG.ES256).compact();
+        String token = validClaims().signWith(JwtTestSupport.testPrivateKey(), Jwts.SIG.ES256).compact();
 
         Jwt jwt = decoder.decode(token);
 
@@ -76,7 +76,7 @@ class JwtDecoderTokenContractTest {
                 .issuer(JwtTestSupport.ISSUER)
                 .audience().add("otra-api").and()
                 .subject("1").issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(900)))
-                .signWith(keys.privateKey(), Jwts.SIG.ES256).compact();
+                .signWith(JwtTestSupport.testPrivateKey(), Jwts.SIG.ES256).compact();
 
         assertThatThrownBy(() -> decoder.decode(token)).isInstanceOf(JwtException.class);
     }
@@ -89,7 +89,7 @@ class JwtDecoderTokenContractTest {
                 .issuer("https://evil.example")
                 .audience().add(JwtTestSupport.AUDIENCE).and()
                 .subject("1").issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(900)))
-                .signWith(keys.privateKey(), Jwts.SIG.ES256).compact();
+                .signWith(JwtTestSupport.testPrivateKey(), Jwts.SIG.ES256).compact();
 
         assertThatThrownBy(() -> decoder.decode(token)).isInstanceOf(JwtException.class);
     }
@@ -102,7 +102,7 @@ class JwtDecoderTokenContractTest {
                 .issuer(JwtTestSupport.ISSUER)
                 .audience().add(JwtTestSupport.AUDIENCE).and()
                 .subject("1").issuedAt(Date.from(past)).expiration(Date.from(past.plusSeconds(60)))
-                .signWith(keys.privateKey(), Jwts.SIG.ES256).compact();
+                .signWith(JwtTestSupport.testPrivateKey(), Jwts.SIG.ES256).compact();
 
         assertThatThrownBy(() -> decoder.decode(token)).isInstanceOf(JwtException.class);
     }

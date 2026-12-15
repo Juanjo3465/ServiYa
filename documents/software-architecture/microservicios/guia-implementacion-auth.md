@@ -698,14 +698,18 @@ para garantizar que Flyway ya aplicó `V1..V5` antes de `ddl-auto: validate` (I8
   movido a `identity-service`, `JwksStubRunnerContractTest` del gateway y job `contract-stub-runner` de CI
   repuntados a `com.parosurvivors:identity-service:0.0.1-SNAPSHOT:stubs`. Verificado: `identity-service` 12/12
   (incluido `JwksTest`), `api-gateway` stub-runner 1/1, `serviya` 15/15, `promtool` OK.
-- [ ] **Slice 2 — auth.** Mover `AuthController` (`/api/v1/auth/**`), `RefreshTokenService`, el **escritor de
-  `min_iat`** (`RedisTokenRevocationAdapter` con usuario ACL dedicado `svc-identity-coord`, I8A-07), reset de
-  contraseña y los schedulers de limpieza. Añadir la ruta `/api/v1/auth/**` → identity en el gateway. Identity
-  pasa a emisor **+ resource server** (verifica su propio access token con su clave pública) con la matriz de
-  autorización que traía el monolito.
-  **Guardrail obligatorio (I8A-08):** (a) retirar `JWT_PRIVATE_KEY` y el emisor `JwtService` del monolito;
-  (b) portar intactos **M27** (verificación de email, `@StrongPassword`, `verify-email-resend`), **M28**
-  (`security_audit` + métrica) y **B9** (`DistributedLock` en schedulers de limpieza).
+- [x] **Slice 2 — auth** (2026-12-15). Movidos `AuthController` (10 endpoints `/api/v1/auth/**`),
+  `UserAuthenticationService`, `RefreshTokenService`, `SessionRevocationService`, el escritor de `min_iat`
+  (`RedisTokenRevocationAdapter` con usuario ACL dedicado `svc-identity-coord`, I8A-07), `PasswordResetTokenService`,
+  `EmailVerificationService` (M27 + `@StrongPassword` + `verify-email-resend`), `SecurityAuditService` (M28 +
+  métrica `security.audit.event`) y los 3 schedulers de limpieza con `DistributedLock` (B9) a `identity-service`.
+  `identity-service` pasa a ser emisor ES256 **+ resource server** (`JwtDecoder` local con `JwtKeys.publicKey()`).
+  Añadida la ruta `/api/v1/auth/**` → `identity-service` en `api-gateway` (con circuit breaker + time limiter +
+  bloqueo `/internal/** -> denyAll()`). Retirados `AuthController`, `JwtService`, los 3 schedulers duplicados y
+  `JWT_PRIVATE_KEY` del monolito (cumple I8A-08; puente interno `/internal/tokens/issue`, `/internal/onboarding/user`
+  y `/internal/notifications/dispatch` para transición Slice 2→3 sin duplicar secretos PII/notifications). Contrato
+  SCC `shouldIssueJwtAndRefreshCookieOnLogin.groovy` movido a `identity-service`. Verificado: `identity-service`
+  23/23 (incl. `JwksTest` + `AuthTest`), `api-gateway` 124/124, `serviya` 26/26 (incl. `ModuleBoundaryTest` ArchUnit).
 - [ ] **Slice 3 — admin de usuarios + escrituras.** Mover la gestión admin de usuarios y la impl de
   `UserCommandApi`; en el monolito, `UserCommandApi` se vuelve **cliente HTTP** → identity (admin/moderation).
   `UserQueryApi`/`UserContactApi` se quedan leyendo la BD compartida (Estrategia B).

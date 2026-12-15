@@ -57,8 +57,49 @@ springdoc:
   packages-to-scan: com.parosurvivors.identity
 
 serviya:
+  monolith:
+    uri: ${MONOLITH_URI:http://backend:8080}
+  redis:
+    coord:
+      host: ${REDIS_COORD_HOST:localhost}
+      port: ${REDIS_COORD_PORT:6379}
+      username: ${REDIS_COORD_USER:svc-identity-coord}
+      password: ${REDIS_COORD_PASSWORD:}
+      ssl: ${REDIS_COORD_SSL:false}
+      timeout: ${REDIS_COORD_TIMEOUT:1s}
+      connect-timeout: ${REDIS_COORD_CONNECT_TIMEOUT:1s}
+  password-reset:
+    token-ttl: ${PASSWORD_RESET_TOKEN_TTL:30m}
+    frontend-url: ${FRONTEND_RESET_URL:http://localhost:8081/reset-password}
+    cron:
+      cleanup-expired: ${PASSWORD_RESET_CLEANUP_CRON:0 30 3 * * *}
+  email-verification:
+    token-ttl: ${EMAIL_VERIFICATION_TOKEN_TTL:24h}
+    frontend-url: ${FRONTEND_VERIFY_EMAIL_URL:http://localhost:8081/verify-email}
+    cron:
+      cleanup-expired: ${EMAIL_VERIFICATION_CLEANUP_CRON:0 45 3 * * *}
+  refresh-token:
+    cron:
+      cleanup: ${REFRESH_TOKEN_CLEANUP_CRON:0 35 3 * * *}
+  ratelimit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    policies:
+      reset-email:
+        capacity: 3
+        window: 15m
+        fail-open: false
+      verify-email-resend:
+        capacity: 3
+        window: 60m
+        fail-open: false
   security:
-    # Emisor ES256 + JWKS (Fase 8A — Slice 1). SOLO identity-service necesita JWT_PRIVATE_KEY.
+    password:
+      min-length: ${PASSWORD_MIN_LENGTH:8}
+      require-lowercase: ${PASSWORD_REQUIRE_LOWERCASE:true}
+      require-uppercase: ${PASSWORD_REQUIRE_UPPERCASE:true}
+      require-digit: ${PASSWORD_REQUIRE_DIGIT:true}
+      require-special: ${PASSWORD_REQUIRE_SPECIAL:false}
+    # Emisor ES256 + JWKS (Fase 8A — Slice 1/2). SOLO identity-service necesita JWT_PRIVATE_KEY.
     jwt:
       private-key: ${JWT_PRIVATE_KEY:}
       public-key: ${JWT_PUBLIC_KEY:}
@@ -72,3 +113,15 @@ serviya:
       refresh-cookie-secure: ${JWT_REFRESH_COOKIE_SECURE:false}
       refresh-cookie-same-site: ${JWT_REFRESH_COOKIE_SAME_SITE:Strict}
       revocation-clock-skew: ${JWT_REVOCATION_CLOCK_SKEW:60s}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      redis-coord:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 5s
+        permittedNumberOfCallsInHalfOpenState: 3
+        registerHealthIndicator: false

@@ -11,6 +11,7 @@ services:
       - "8080:8080"
     environment:
       MONOLITH_URI: http://backend:8080
+      IDENTITY_SERVICE_URI: http://identity-service:8083
       NOTIFICATIONS_SERVICE_URI: http://notifications-service:8082
       CHAT_SERVICE_URI: ${CHAT_SERVICE_URI:-http://chat-service:8000}
       CHAT_WS_URI: ${CHAT_WS_URI:-ws://chat-service:8000}
@@ -80,6 +81,15 @@ services:
       JWT_REFRESH_COOKIE_SAME_SITE: ${JWT_REFRESH_COOKIE_SAME_SITE:-Strict}
       JWT_REVOCATION_CLOCK_SKEW: ${JWT_REVOCATION_CLOCK_SKEW:-60s}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      MONOLITH_URI: http://backend:8080
+      FRONTEND_RESET_URL: ${FRONTEND_RESET_URL:-http://localhost:8081/reset-password}
+      FRONTEND_VERIFY_EMAIL_URL: ${FRONTEND_VERIFY_EMAIL_URL:-http://localhost:8081/verify-email}
+      # redis-coord con usuario ACL dedicado svc-identity-coord (I8A-07): min_iat + locks + rl:*
+      REDIS_COORD_HOST: ${REDIS_COORD_HOST:-redis-coord}
+      REDIS_COORD_PORT: ${REDIS_COORD_PORT:-6379}
+      REDIS_COORD_USER: svc-identity-coord
+      REDIS_COORD_PASSWORD: ${REDIS_SVC_IDENTITY_COORD_PASSWORD:-}
+      REDIS_COORD_SSL: ${REDIS_COORD_SSL:-false}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:9090/actuator/health || exit 1"]
       interval: 15s
@@ -113,13 +123,13 @@ services:
       DB_URL: ${DB_URL}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
-      # Claves ES256 para firmar/verificar access tokens + publicar el JWKS (Fase 1 centralizacion de auth).
-      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+      # Clave pública ES256 para verificar tokens como resource server (Fase 8A Slice 2 / I8A-08:
+      # JWT_PRIVATE_KEY retirada del monolito; SOLO identity-service firma tokens).
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       JWT_KEY_ID: ${JWT_KEY_ID:-serviya-dev-1}
       JWT_ISSUER: ${JWT_ISSUER:-https://auth.serviya.local}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-marketplace-api}
-      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      IDENTITY_SERVICE_URI: http://identity-service:8083
       # Refresh token rotativo (Fase 2A) + revocacion min_iat (Fase 2B).
       # Lab 04 (Secure Channel): el borde (frontend/nginx) sirve TLS, así que la cookie de refresh
       # se marca Secure por defecto. El dev server de Vite (:5173, HTTP plano) lo sobreescribe a

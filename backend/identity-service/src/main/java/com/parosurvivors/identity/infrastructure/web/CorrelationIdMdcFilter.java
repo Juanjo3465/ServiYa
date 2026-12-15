@@ -1,5 +1,6 @@
 package com.parosurvivors.identity.infrastructure.web;
 
+import com.parosurvivors.identity.shared.audit.SecurityAuditContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,10 +31,12 @@ public class CorrelationIdMdcFilter extends OncePerRequestFilter {
         String correlationId = request.getHeader(HEADER);
         String value = (correlationId != null && !correlationId.isBlank()) ? correlationId : "-";
         try {
+            SecurityAuditContext.set(request.getRemoteAddr(), request.getHeader("User-Agent"), correlationId);
             MDC.put(MDC_KEY, value);
             filterChain.doFilter(request, response);
         } finally {
             MDC.remove(MDC_KEY);
+            SecurityAuditContext.clear();
         }
     }
 }

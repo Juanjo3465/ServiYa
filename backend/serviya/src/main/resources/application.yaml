@@ -219,7 +219,7 @@ serviya:
       require-digit: ${PASSWORD_REQUIRE_DIGIT:true}
       require-special: ${PASSWORD_REQUIRE_SPECIAL:false}
     jwt:
-      private-key: ${JWT_PRIVATE_KEY:}
+      # Fase 8A Slice 2 (I8A-08): JWT_PRIVATE_KEY retirada del monolito (solo identity-service firma).
       public-key: ${JWT_PUBLIC_KEY:}
       key-id: ${JWT_KEY_ID:}
       issuer: ${JWT_ISSUER:https://auth.serviya.local}

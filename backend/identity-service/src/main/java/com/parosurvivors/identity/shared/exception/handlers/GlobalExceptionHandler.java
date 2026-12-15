@@ -4,8 +4,11 @@ import com.parosurvivors.identity.shared.dto.ErrorResponse;
 import com.parosurvivors.identity.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.identity.shared.exceptions.ConflictException;
 import com.parosurvivors.identity.shared.exceptions.ForbiddenException;
+import com.parosurvivors.identity.shared.exceptions.InvalidStateException;
+import com.parosurvivors.identity.shared.exceptions.RateLimitExceededException;
 import com.parosurvivors.identity.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.identity.shared.exceptions.UnauthorizedException;
+import org.springframework.http.HttpHeaders;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -43,6 +46,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ErrorResponse> handleConflict(ConflictException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(InvalidStateException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidState(InvalidStateException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "INVALID_STATE", ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(RateLimitExceededException.class)
+    public ResponseEntity<ErrorResponse> handleRateLimit(RateLimitExceededException ex, HttpServletRequest request) {
+        ResponseEntity<ErrorResponse> response = build(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED",
+                ex.getMessage(), request);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(response.getBody());
     }
 
     @ExceptionHandler(BusinessRuleException.class)

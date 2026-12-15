@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.parosurvivors.identity.infrastructure.security.JwtKeys;
+import com.parosurvivors.identity.infrastructure.security.JwtProperties;
 import com.parosurvivors.identity.infrastructure.security.JwtTestSupport;
 import com.parosurvivors.identity.infrastructure.security.SecurityConfig;
 import com.parosurvivors.identity.shared.exception.handlers.RestAccessErrorHandler;
@@ -16,15 +17,23 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Verifica la configuración HTTP/Security del Slice 1 en {@code identity-service}:
+ * Verifica la configuración HTTP/Security en {@code identity-service}:
  * {@code GET /.well-known/jwks.json} es público y devuelve la clave pública ES256 sin {@code d},
  * mientras que cualquier ruta no declarada pública responde 401 con cuerpo contrato 4.4 ({@code TOKEN_MISSING}).
  */
 @WebMvcTest(JwksController.class)
 @Import({SecurityConfig.class, RestAccessErrorHandler.class, JwksSecurityWebMvcTest.TestJwtConfig.class})
+@TestPropertySource(properties = {
+        "JWT_PRIVATE_KEY=" + JwtTestSupport.PRIVATE_KEY,
+        "JWT_PUBLIC_KEY=" + JwtTestSupport.PUBLIC_KEY,
+        "JWT_KEY_ID=" + JwtTestSupport.KEY_ID,
+        "JWT_ISSUER=" + JwtTestSupport.ISSUER,
+        "JWT_AUDIENCE=" + JwtTestSupport.AUDIENCE
+})
 class JwksSecurityWebMvcTest {
 
     @Autowired
@@ -33,8 +42,13 @@ class JwksSecurityWebMvcTest {
     @TestConfiguration
     static class TestJwtConfig {
         @Bean
-        JwtKeys jwtKeys() {
-            return new JwtKeys(JwtTestSupport.properties());
+        JwtProperties jwtProperties() {
+            return JwtTestSupport.properties();
+        }
+
+        @Bean
+        JwtKeys jwtKeys(JwtProperties props) {
+            return new JwtKeys(props);
         }
     }
 

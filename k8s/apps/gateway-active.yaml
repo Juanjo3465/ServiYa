@@ -24,6 +24,7 @@ spec:
             - secretRef: { name: serviya-secrets }
           env:
             - { name: MONOLITH_URI, value: http://backend:8080 }
+            - { name: IDENTITY_SERVICE_URI, value: http://identity-service:8083 }
             - { name: NOTIFICATIONS_SERVICE_URI, value: http://notifications-service:8082 }
             - { name: CHAT_SERVICE_URI, value: http://chat-service:8000 }
             - { name: CHAT_WS_URI, value: ws://chat-service:8000 }

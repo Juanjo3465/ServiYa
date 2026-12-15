@@ -51,6 +51,7 @@ spec:
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE, value: "readinessState,db" }
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }
             - { name: REDIS_COORD_HOST, value: redis-coord }
+            - { name: IDENTITY_SERVICE_URI, value: http://identity-service:8083 }
           volumeMounts:
             - { name: uploads, mountPath: /data/uploads }
           readinessProbe:

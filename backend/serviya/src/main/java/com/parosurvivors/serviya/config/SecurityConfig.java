@@ -113,11 +113,11 @@ public class SecurityConfig {
             // (requireOwnership/requireParticipant). Así ningún endpoint queda abierto "por olvido" y los
             // endpoints nuevos nacen cerrados salvo que se declaren públicos a propósito.
             .authorizeHttpRequests(auth -> auth
-                // --- Público: autenticación (login/registro/recuperación) — RF-001/RF-002 ---
-                .requestMatchers("/api/v1/auth/**").permitAll()
                 // --- Público: documentación OpenAPI/Swagger ---
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
-                // (JWKS movido a identity-service en Fase 8A — Slice 1: GET http://identity-service:8083/.well-known/jwks.json)
+                // --- Interno (solo red privada; el gateway bloquea /internal/** con denyAll()) ---
+                .requestMatchers("/internal/**").permitAll()
+                // (JWKS movido a identity-service en Fase 8A — Slice 1; /api/v1/auth/** movido en Slice 2)
 
                 // Área propia del oferente: SIEMPRE login. ANTES de la regla pública de abajo para que "me"
                 // no haga match con el comodín del id.

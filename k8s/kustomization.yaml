@@ -12,6 +12,7 @@ resources:
   - infra/rabbitmq.yaml
   # --- application tier ---
   - apps/backend.yaml
+  - apps/identity-service.yaml
   - apps/notifications-service.yaml
   - apps/gateway-active.yaml
   - apps/gateway-spare.yaml

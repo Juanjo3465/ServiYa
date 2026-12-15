@@ -29,6 +29,9 @@ spec:
             - { name: JWT_ISSUER, value: https://auth.serviya.local }
             - { name: JWT_AUDIENCE, value: marketplace-api }
             - { name: SWAGGER_ENABLED, value: "false" }
+            - { name: MONOLITH_URI, value: http://backend:8080 }
+            - { name: REDIS_COORD_HOST, value: redis-coord }
+            - { name: REDIS_COORD_USER, value: svc-identity-coord }
             - { name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED, value: "true" }
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE, value: "readinessState,db" }
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }
