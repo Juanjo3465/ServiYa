@@ -32,6 +32,12 @@ spec:
             - { name: MONOLITH_URI, value: http://backend:8080 }
             - { name: REDIS_COORD_HOST, value: redis-coord }
             - { name: REDIS_COORD_USER, value: svc-identity-coord }
+            - name: REDIS_COORD_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: serviya-secrets
+                  key: REDIS_SVC_IDENTITY_COORD_PASSWORD
+                  optional: true
             - { name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED, value: "true" }
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE, value: "readinessState,db" }
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }

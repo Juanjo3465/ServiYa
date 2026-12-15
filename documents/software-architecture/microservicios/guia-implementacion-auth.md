@@ -710,11 +710,15 @@ para garantizar que Flyway ya aplicó `V1..V5` antes de `ddl-auto: validate` (I8
   y `/internal/notifications/dispatch` para transición Slice 2→3 sin duplicar secretos PII/notifications). Contrato
   SCC `shouldIssueJwtAndRefreshCookieOnLogin.groovy` movido a `identity-service`. Verificado: `identity-service`
   23/23 (incl. `JwksTest` + `AuthTest`), `api-gateway` 124/124, `serviya` 26/26 (incl. `ModuleBoundaryTest` ArchUnit).
-- [ ] **Slice 3 — admin de usuarios + escrituras.** Mover la gestión admin de usuarios y la impl de
-  `UserCommandApi`; en el monolito, `UserCommandApi` se vuelve **cliente HTTP** → identity (admin/moderation).
-  `UserQueryApi`/`UserContactApi` se quedan leyendo la BD compartida (Estrategia B).
-  **Guardrail obligatorio (I8A-08):** preservar **B5** (`AdminActionGuard` — bloqueo de auto-baneo / auto-revocación
-  / último admin).
+- [x] **Slice 3 — admin de usuarios + escrituras** (2026-12-15). Implementados `UserCommandService`,
+  `AdminActionGuard` (B5 preservado en ambos servicios — bloqueo de auto-baneo / auto-revocación / último admin)
+  e `InternalUserCommandController` (`/internal/users/**`) en `identity-service` como **único escritor** de
+  cuentas, credenciales, roles, baneos, verificación de email, borrado lógico y revocación de sesiones (`min_iat`).
+  En el monolito, `UserCommandApi` pasó a **cliente HTTP** (`IdentityUserCommandClient` → `identity-service`),
+  `AccountController` delega sus mutaciones en `UserCommandApi`, y `UserApiFacade` implementa solo `UserQueryApi`
+  (lecturas por BD compartida, Estrategia B). Verificado: `identity-service` 29/29 (incl. `AdminActionGuardTest` y
+  `UserCommandServiceTest`), `serviya` 32/32 (incl. `AdminActionGuardTest`, `ModuleBoundaryTest`, `UserApiFacadeTest`,
+  `SecurityAuthorizationTest`).
 - [ ] **Slice 4 — monolito resource server puro.** Desacoplar `config/SecurityConfig` de
   `users.infrastructure.security.*` (copia propia de verificación en el monolito). `compose` + gateway
   cableados; e2e desde cero.
@@ -808,7 +812,7 @@ _(completar durante la implementación)_
 | P4.1 | 4 | `min_iat` en los servicios | Técnico | **Cerrado: No** (solo el gateway) |
 | P4.2 | 4 | Reglas de rol en los servicios | Técnico/seguridad | **Cerrado: No** (rol solo en el gateway; servicios solo dominio; compensa mTLS P5.6) |
 | P4.3 | 4 | Inventario de reglas de dominio | Técnico | **Cerrado:** `requireOwnership`/`requireParticipant`/`AdminActionGuard` (B5) + default `authenticated()` (M1) en servicios |
-| P5.1 | 5 | Inventario de llamadas servicio a servicio | Técnico | Abierto |
+| P5.1 | 5 | Inventario de llamadas servicio a servicio | Técnico | **Inventariado (Fase 8A Slices 2–3, S2-10):** `identity→monolith`: `POST /internal/onboarding/user`, `POST /internal/notifications/dispatch`; `monolith→identity`: `POST /internal/tokens/issue`, `POST /internal/sessions/revoke/{userId}`, `/internal/users/**` (UserCommandApi). Todas autenticadas hoy con `X-Internal-Secret` (S2-04) y bloqueadas en el gateway (`/internal/** → denyAll()`); migran a `client_credentials` en Fase 5 |
 | P5.2 | 5 | Formato del token de servicio | Técnico | Abierto |
 | P5.3 | 5 | Autenticación de clientes de servicio | Seguridad | Abierto |
 | P5.4 | 5 | Ruta de las llamadas internas | Técnico | Abierto |

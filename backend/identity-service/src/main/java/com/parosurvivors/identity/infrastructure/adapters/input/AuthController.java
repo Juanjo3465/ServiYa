@@ -94,7 +94,7 @@ public class AuthController {
     }
 
     private static AuthResponse toResponse(AuthResult r) {
-        return AuthResponse.bearer(r.token(), r.userId(), r.roles(), r.expiresAt());
+        return AuthResponse.bearer(r.token(), r.expiresAt());
     }
 
     @PostMapping("/register")

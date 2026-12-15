@@ -7,16 +7,20 @@ import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.scripting.support.ResourceScriptSource;
 import org.springframework.stereotype.Component;
 
 /**
- * Implementación de {@link DistributedLock} sobre {@code redis-coord} ({@code SET NX PX} + Lua release por
- * propietario, breaker {@code redis-coord}, fail-closed D-08 y métricas {@code redis.lock.*}; B9/I8A-08).
+ * Implementación de {@link DistributedLock} sobre {@code redis-coord} (S2-03):
+ * script Lua en classpath ({@code redis-scripts/lock-release.lua}, §3.4), tag {@code result="released"|"lost"|"error"}
+ * (§3.5) y protección de cardinalidad en {@code metricResourceTag} recortando IDs numéricos y UUIDs (BK-06).
  */
 @Component
 public class RedisDistributedLock implements DistributedLock {
@@ -24,10 +28,17 @@ public class RedisDistributedLock implements DistributedLock {
     private static final Logger log = LoggerFactory.getLogger(RedisDistributedLock.class);
     private static final String KEY_PREFIX = "lock:{";
     private static final String KEY_SUFFIX = "}";
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
-    private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>(
-            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-            Long.class);
+    private static final DefaultRedisScript<Long> RELEASE_SCRIPT = loadReleaseScript();
+
+    private static DefaultRedisScript<Long> loadReleaseScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setScriptSource(new ResourceScriptSource(new ClassPathResource("redis-scripts/lock-release.lua")));
+        script.setResultType(Long.class);
+        return script;
+    }
 
     private final StringRedisTemplate redis;
     private final CircuitBreaker breaker;
@@ -77,7 +88,7 @@ public class RedisDistributedLock implements DistributedLock {
     private void releaseQuietly(String key, String token, String metricResource) {
         try {
             Long deleted = breaker.executeSupplier(() -> redis.execute(RELEASE_SCRIPT, List.of(key), token));
-            String result = (deleted != null && deleted > 0) ? "ok" : "lost";
+            String result = (deleted != null && deleted > 0) ? "released" : "lost";
             meters.counter("redis.lock.release", "resource", metricResource, "result", result).increment();
         } catch (RuntimeException ex) {
             meters.counter("redis.lock.release", "resource", metricResource, "result", "error").increment();
@@ -85,13 +96,16 @@ public class RedisDistributedLock implements DistributedLock {
         }
     }
 
-    private static String metricResourceTag(String resource) {
+    static String metricResourceTag(String resource) {
         if (resource == null || resource.isBlank()) {
             return "unknown";
         }
         int lastColon = resource.lastIndexOf(':');
-        if (lastColon > 0 && resource.substring(lastColon + 1).matches("\\d+")) {
-            return resource.substring(0, lastColon);
+        if (lastColon > 0) {
+            String tail = resource.substring(lastColon + 1);
+            if (tail.matches("\\d+") || UUID_PATTERN.matcher(tail).matches()) {
+                return resource.substring(0, lastColon);
+            }
         }
         return resource;
     }

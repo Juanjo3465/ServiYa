@@ -1,9 +1,14 @@
 package com.parosurvivors.serviya.users.infrastructure.adapters.input;
 
-import com.parosurvivors.serviya.users.application.ports.input.UserAuthenticationServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.UserDeletionServicePort;
+import com.parosurvivors.serviya.notifications.api.Channel;
+import com.parosurvivors.serviya.notifications.api.NotificationCommand;
+import com.parosurvivors.serviya.notifications.api.NotificationCommandApi;
+import com.parosurvivors.serviya.users.api.UserCommandApi;
+import com.parosurvivors.serviya.users.application.dto.result.IssuedToken;
 import com.parosurvivors.serviya.users.application.ports.input.UserRoleServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.UserServicePort;
+import com.parosurvivors.serviya.users.application.ports.output.TokenProviderPort;
+import com.parosurvivors.serviya.users.domain.Role;
+import com.parosurvivors.serviya.users.domain.RoleName;
 import com.parosurvivors.serviya.users.infrastructure.dto.response.AuthResponse;
 import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
@@ -41,11 +46,10 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AccountController implements AccountApi {
 
-    private final UserServicePort userService;
-    private final UserDeletionServicePort userDeletionService;
+    private final UserCommandApi userCommandApi;
     private final UserRoleServicePort userRoleService;
-    /** RF-010/011: adquirir rol re-emite el JWT, por eso pasa por el orquestador de autenticacion. */
-    private final UserAuthenticationServicePort authService;
+    private final TokenProviderPort tokenProvider;
+    private final NotificationCommandApi notificationCommandApi;
     private final UserWebMapper mapper;
     private final UserRepository userRepository;
     private final ProfileQueryApi profileQueryApi;
@@ -74,7 +78,7 @@ public class AccountController implements AccountApi {
     @PatchMapping("/me/password")
     @RateLimit("account-security")
     public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordForm form) {
-        userService.changePassword(mapper.toCommand(form, currentUserId()));
+        userCommandApi.changePassword(currentUserId(), form.currentPassword(), form.newPassword());
         return ResponseEntity.noContent().build();
     }
 
@@ -82,37 +86,55 @@ public class AccountController implements AccountApi {
     @PatchMapping("/me/email")
     @RateLimit("account-security")
     public ResponseEntity<Void> changeEmail(@Valid @RequestBody ChangeEmailForm form) {
-        userService.changeEmail(mapper.toCommand(form, currentUserId()));
+        userCommandApi.changeEmail(currentUserId(), form.newEmail());
         return ResponseEntity.noContent().build();
     }
 
     @Override
     @DeleteMapping("/me")
     public ResponseEntity<Void> deleteOwnAccount() {
-        userDeletionService.deleteUser(currentUserId());
+        userCommandApi.deleteUser(currentUserId());
         return ResponseEntity.noContent().build();
     }
 
-    /**
-     * RF-010. Devuelve un JWT nuevo con el rol ya incluido: los roles viajan como claim del token, asi
-     * que sin re-emitirlo el usuario tendria que volver a iniciar sesion para usarlo. El front guarda
-     * este token y obtiene "acceso inmediato".
-     */
     @Override
     @PostMapping("/me/roles/offerer")
     @Idempotent
     @RequiresVerifiedEmail
     public ResponseEntity<AuthResponse> acquireOffererRole() {
-        return ResponseEntity.ok(mapper.toResponse(authService.acquireRole(currentUserId(), "OFFERER")));
+        return ResponseEntity.ok(acquirePublicRole("OFFERER"));
     }
 
-    /** RF-011. Ver nota de {@link #acquireOffererRole()} sobre la re-emision del token. */
     @Override
     @PostMapping("/me/roles/client")
     @Idempotent
     @RequiresVerifiedEmail
     public ResponseEntity<AuthResponse> acquireClientRole() {
-        return ResponseEntity.ok(mapper.toResponse(authService.acquireRole(currentUserId(), "CLIENT")));
+        return ResponseEntity.ok(acquirePublicRole("CLIENT"));
+    }
+
+    private AuthResponse acquirePublicRole(String roleName) {
+        Long userId = currentUserId();
+        userCommandApi.assignRole(userId, roleName);
+        List<RoleName> roles = userRoleService.getUserRoles(userId).stream()
+                .map(Role::getName)
+                .toList();
+        notificationCommandApi.notify(new NotificationCommand(
+                userId,
+                "role_acquired",
+                "Nuevo rol activado",
+                "Ahora tienes el rol " + roleName + " activo en tu cuenta de ServiYa.",
+                "USER",
+                userId,
+                java.util.Set.of(Channel.INTERNAL),
+                java.util.Map.of()));
+        boolean emailVerified = userRepository.findById(userId)
+                .map(u -> Boolean.TRUE.equals(u.getEmailVerified()))
+                .orElse(false);
+        IssuedToken issued = tokenProvider.issue(userId, roles, emailVerified);
+        long expiresIn = issued.expiresAt() == null ? 0L
+                : Math.max(0L, java.time.Duration.between(java.time.LocalDateTime.now(), issued.expiresAt()).getSeconds());
+        return new AuthResponse(issued.token(), "Bearer", expiresIn);
     }
 
     @Override

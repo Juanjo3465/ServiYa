@@ -58,7 +58,7 @@ done
 echo
 
 echo "# Passphrases de cifrado (la app deriva la clave AES-256 por SHA-256 de estas)"
-for k in ENCRYPTION_KEY JWT_SECRET NOTIFICATIONS_ENCRYPTION_KEY NOTIFICATIONS_PAYLOAD_KEY; do
+for k in ENCRYPTION_KEY JWT_SECRET NOTIFICATIONS_ENCRYPTION_KEY NOTIFICATIONS_PAYLOAD_KEY INTERNAL_SERVICE_SECRET; do
   echo "$k=$(gen)"
 done
 echo

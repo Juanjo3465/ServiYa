@@ -32,7 +32,8 @@ import org.springframework.test.web.servlet.MockMvc;
         "JWT_PUBLIC_KEY=" + JwtTestSupport.PUBLIC_KEY,
         "JWT_KEY_ID=" + JwtTestSupport.KEY_ID,
         "JWT_ISSUER=" + JwtTestSupport.ISSUER,
-        "JWT_AUDIENCE=" + JwtTestSupport.AUDIENCE
+        "JWT_AUDIENCE=" + JwtTestSupport.AUDIENCE,
+        "INTERNAL_SERVICE_SECRET=test-internal-secret-32-chars-minimum"
 })
 class JwksSecurityWebMvcTest {
 

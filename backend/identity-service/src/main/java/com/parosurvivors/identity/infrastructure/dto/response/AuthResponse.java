@@ -1,17 +1,17 @@
 package com.parosurvivors.identity.infrastructure.dto.response;
 
-import com.parosurvivors.identity.domain.RoleName;
+import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.List;
 
+/** Respuesta de autenticación alineada con el contrato del frontend ({@code token, tokenType, expiresIn}). */
 public record AuthResponse(
         String token,
         String tokenType,
-        Long userId,
-        List<RoleName> roles,
-        LocalDateTime expiresAt) {
+        Long expiresIn) {
 
-    public static AuthResponse bearer(String token, Long userId, List<RoleName> roles, LocalDateTime expiresAt) {
-        return new AuthResponse(token, "Bearer", userId, roles, expiresAt);
+    public static AuthResponse bearer(String token, LocalDateTime expiresAt) {
+        long expiresIn = expiresAt == null ? 0L
+                : Math.max(0L, Duration.between(LocalDateTime.now(), expiresAt).getSeconds());
+        return new AuthResponse(token, "Bearer", expiresIn);
     }
 }

@@ -2,25 +2,17 @@ package com.parosurvivors.serviya.users.application.api;
 
 import com.parosurvivors.serviya.shared.contract.PageResult;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
-import com.parosurvivors.serviya.users.api.UserCommandApi;
-import com.parosurvivors.serviya.users.api.UserContactApi;
 import com.parosurvivors.serviya.users.api.UserQueryApi;
-import com.parosurvivors.serviya.users.api.dto.CreateUserAccountCommand;
 import com.parosurvivors.serviya.users.api.dto.RoleSnapshot;
 import com.parosurvivors.serviya.users.api.dto.UserRoleAssignmentSnapshot;
 import com.parosurvivors.serviya.users.api.dto.UserSearchCriteria;
 import com.parosurvivors.serviya.users.api.dto.UserSnapshot;
 import com.parosurvivors.serviya.users.api.dto.UserSummary;
-import com.parosurvivors.serviya.users.application.dto.command.ChangeEmailCommand;
-import com.parosurvivors.serviya.users.application.dto.command.ChangePasswordCommand;
 import com.parosurvivors.serviya.users.application.dto.item.UserSummaryItem;
 import com.parosurvivors.serviya.users.application.dto.query.SearchUsersQuery;
-import com.parosurvivors.serviya.users.application.ports.input.UserCreationServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.UserDeletionServicePort;
+import com.parosurvivors.serviya.users.application.ports.input.RoleServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.UserQueryServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.UserRoleServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.UserServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.RoleServicePort;
 import com.parosurvivors.serviya.users.domain.Role;
 import com.parosurvivors.serviya.users.domain.RoleName;
 import com.parosurvivors.serviya.users.domain.User;
@@ -36,21 +28,15 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 /**
- * Implementacion de los contratos publicos de identity sobre los casos de uso existentes.
- *
- * <p>Es un adaptador de frontera: no contiene reglas de negocio, solo traduce entre el dominio
- * interno ({@link User}, {@link Role}, enums de rol) y los DTOs publicos. Mantiene la API libre de
- * entidades y enums internos.</p>
+ * Implementación de {@link UserQueryApi} (Fase 8A Slice 3, Estrategia B: lecturas locales por BD compartida).
+ * Las escrituras ({@code UserCommandApi}) viven ahora en {@code IdentityUserCommandClient} → {@code identity-service}.
  */
 @Component
 @RequiredArgsConstructor
-public class UserApiFacade implements UserQueryApi, UserCommandApi {
+public class UserApiFacade implements UserQueryApi {
 
     private final UserQueryServicePort userQueryServicePort;
-    private final UserServicePort userServicePort;
-    private final UserCreationServicePort userCreationServicePort;
     private final UserRoleServicePort userRoleServicePort;
-    private final UserDeletionServicePort userDeletionServicePort;
     private final RoleServicePort roleServicePort;
 
     // ---------------------------------------------------------------------
@@ -115,76 +101,7 @@ public class UserApiFacade implements UserQueryApi, UserCommandApi {
         return userRoleServicePort.hasRole(userId, roleName);
     }
 
-    // ---------------------------------------------------------------------
-    // UserCommandApi
-    // ---------------------------------------------------------------------
-
-    @Override
-    public UserSnapshot createUserAccount(CreateUserAccountCommand command) {
-        if (command == null) {
-            throw new IllegalArgumentException("CreateUserAccountCommand is required");
-        }
-        User created = userCreationServicePort.createUserAccount(
-                new com.parosurvivors.serviya.users.application.dto.command.CreateUserAccountCommand(
-                        command.email(),
-                        command.password(),
-                        command.fullName(),
-                        command.role(),
-                        command.documentType(),
-                        command.documentNumber(),
-                        command.phone(),
-                        command.acceptedTerms(),
-                        command.addressLine(),
-                        command.city(),
-                        command.latitude(),
-                        command.longitude()));
-        return toSnapshot(created);
-    }
-
-    @Override
-    public void changeEmail(Long userId, String newEmail) {
-        userServicePort.changeEmail(new ChangeEmailCommand(userId, newEmail));
-    }
-
-    @Override
-    public void changePassword(Long userId, String currentPassword, String newPassword) {
-        userServicePort.changePassword(new ChangePasswordCommand(userId, currentPassword, newPassword));
-    }
-
-    @Override
-    public void banUser(Long userId, String reason) {
-        userServicePort.banUser(userId, reason);
-    }
-
-    @Override
-    public void unbanUser(Long userId) {
-        userServicePort.unbanUser(userId);
-    }
-
-    @Override
-    public void markEmailVerified(Long userId) {
-        userServicePort.markEmailVerified(userId);
-    }
-
-    @Override
-    public void assignRole(Long userId, String roleName) {
-        userRoleServicePort.assignRole(userId, toRoleName(roleName));
-    }
-
-    @Override
-    public void revokeRole(Long userId, String roleName) {
-        userRoleServicePort.revokeRole(userId, toRoleName(roleName));
-    }
-
-    @Override
-    public void removeRole(Long userId, Long roleId) {
-        userRoleServicePort.removeRole(userId, roleId);
-    }
-
-    @Override
-    public void deleteUser(Long userId) {
-        userDeletionServicePort.deleteUser(userId);
-    }
+    // (UserCommandApi delegado a IdentityUserCommandClient -> identity-service en Fase 8A Slice 3)
 
     // ---------------------------------------------------------------------
     // Mapping

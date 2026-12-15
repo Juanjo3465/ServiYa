@@ -59,8 +59,13 @@ springdoc:
 serviya:
   monolith:
     uri: ${MONOLITH_URI:http://backend:8080}
+  internal:
+    secret: ${INTERNAL_SERVICE_SECRET:}
+    connect-timeout: ${INTERNAL_CONNECT_TIMEOUT:2s}
+    read-timeout: ${INTERNAL_READ_TIMEOUT:5s}
   redis:
     coord:
+      mode: ${REDIS_COORD_MODE:standalone}
       host: ${REDIS_COORD_HOST:localhost}
       port: ${REDIS_COORD_PORT:6379}
       username: ${REDIS_COORD_USER:svc-identity-coord}
@@ -86,7 +91,7 @@ serviya:
     policies:
       reset-email:
         capacity: 3
-        window: 15m
+        window: 60m
         fail-open: false
       verify-email-resend:
         capacity: 3

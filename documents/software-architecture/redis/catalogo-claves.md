@@ -23,8 +23,9 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 | `lock:{sched:reject-expired-proposals}` | coord | string | 10 min | `RequestMaintenanceScheduler` — reject expired proposals | v1 |
 | `lock:{sched:finalize-unconfirmed}` | coord | string | 10 min | `RequestMaintenanceScheduler` — finalize without confirmation | v1 |
 | `lock:{sched:notif-retry-failed}` | coord | string | 10 min | `NotificationRetryScheduler` — retry failed deliveries | v1 |
-| `lock:{sched:reset-token-cleanup}` | coord | string | 5 min | `PasswordResetCleanupScheduler` — delete expired tokens | v1 |
-| `lock:{sched:refresh-token-cleanup}` | coord | string | 5 min | `RefreshTokenCleanupScheduler` (Phase 2A) — delete expired/revoked refresh tokens | v1 |
+| `lock:{sched:reset-token-cleanup}` | coord | string | 5 min | `PasswordResetCleanupScheduler` (`identity-service`) — delete expired tokens | v1 |
+| `lock:{sched:refresh-token-cleanup}` | coord | string | 5 min | `RefreshTokenCleanupScheduler` (`identity-service`) — delete expired/revoked refresh tokens | v1 |
+| `lock:{sched:email-verification-cleanup}` | coord | string | 5 min | `EmailVerificationCleanupScheduler` (`identity-service`, M27/S2-07) — delete expired verification tokens | v1 |
 
 > Note: the "resource" of these locks is the **task** (singleton), not an entity with an id; that is why the hash
 > tag wraps `sched:<task-name>`. No associated fencing token.
@@ -44,7 +45,8 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 | `rl:v1:{ip:<addr>}:login-ip` | coord | zset | 15 min | login (sliding 10/15min) | v1 |
 | `rl:v1:{ip:<addr>}:register-ip` | coord | zset | 60 min | registration (sliding 5/60min) | v1 |
 | `rl:v1:{ip:<addr>}:reset-ip` | coord | zset | 15 min | password-reset per IP | v1 |
-| `rl:v1:{email:<email>}:reset-email` | coord | zset | 60 min | password-reset per email | v1 |
+| `rl:v1:{email:<email>}:reset-email` | coord | zset | 60 min | password-reset per email (`identity-service`, 3/60min) | v1 |
+| `rl:v1:{user:<id>}:verify-email-resend` | coord | zset | 60 min | resend verification email per user (`identity-service`, M27/S2-07, 3/60min) | v1 |
 | `rl:v1:{ip:<addr>}:reset-validate-ip` | coord | zset | 15 min | validate reset token | v1 |
 | `rl:v1:{ip:<addr>}:reset-confirm-ip` | coord | zset | 15 min | confirm reset | v1 |
 | `rl:v1:{ip:<addr>}:waf-strikes` | coord | zset | 10 min | gateway WAF: blocks per IP (auto-ban window, `waf_strike.lua`) | v1 |

@@ -85,8 +85,13 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
         return result;
     }
 
+    /**
+     * S2-01: NO lleva {@code @Transactional} envolviendo las llamadas HTTP al monolito.
+     * {@code createUser} hace COMMIT en su propia transacción ({@code REQUIRES_NEW}) para que el monolito
+     * vea la fila de {@code users} al insertar en {@code user_profiles}/{@code addresses} (evita error FK /
+     * deadlock en MySQL REPEATABLE READ). Si falla el onboarding remoto, se compensa borrando el usuario.
+     */
     @Override
-    @Transactional
     public AuthResult register(RegisterUserCommand command) {
         RoleName roleName = requirePublicRole(command.role());
         if (command.acceptedTerms() == null || !command.acceptedTerms()) {
@@ -102,18 +107,23 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
                 roleName,
                 true);
 
-        // Inicialización de perfil/dirección/offerer/evento chat en el monolito (Fase 8A).
-        userOnboardingPort.onboardNewUser(
-                created.getId(),
-                command.fullName(),
-                roleName.name(),
-                command.documentType(),
-                command.documentNumber(),
-                command.phone(),
-                command.addressLine(),
-                command.city(),
-                command.latitude(),
-                command.longitude());
+        // Inicialización de perfil/dirección/offerer/evento chat en el monolito (ya con users commiteado).
+        try {
+            userOnboardingPort.onboardNewUser(
+                    created.getId(),
+                    command.fullName(),
+                    roleName.name(),
+                    command.documentType(),
+                    command.documentNumber(),
+                    command.phone(),
+                    command.addressLine(),
+                    command.city(),
+                    command.latitude(),
+                    command.longitude());
+        } catch (RuntimeException ex) {
+            userPersistencePort.deleteUserCompensation(created.getId());
+            throw ex;
+        }
 
         notificationDispatchPort.dispatch(
                 created.getId(),

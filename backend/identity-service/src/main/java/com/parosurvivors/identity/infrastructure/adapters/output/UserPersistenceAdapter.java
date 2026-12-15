@@ -19,6 +19,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 @RequiredArgsConstructor
@@ -48,6 +50,7 @@ public class UserPersistenceAdapter implements UserPersistencePort {
     }
 
     @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public User createUser(String email, String encodedPassword, RoleName roleName, boolean acceptedTerms) {
         RoleEntity role = roleRepository.findByName(roleName)
                 .orElseThrow(() -> new InvalidStateException("Role not found: " + roleName));
@@ -87,6 +90,14 @@ public class UserPersistenceAdapter implements UserPersistencePort {
     }
 
     @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void deleteUserCompensation(Long userId) {
+        consentRepository.deleteByUserId(userId);
+        userRoleRepository.deleteByUserId(userId);
+        userRepository.deleteById(userId);
+    }
+
+    @Override
     public void update(User user) {
         UserEntity entity = userRepository.findById(user.getId())
                 .orElseThrow(() -> new InvalidStateException("User not found: " + user.getId()));
@@ -110,6 +121,58 @@ public class UserPersistenceAdapter implements UserPersistencePort {
                 .map(a -> roleById.get(a.getRoleId()))
                 .filter(java.util.Objects::nonNull)
                 .toList();
+    }
+
+    @Override
+    public List<Long> findUserIdsByRole(RoleName roleName) {
+        return roleRepository.findByName(roleName)
+                .map(role -> userRoleRepository.findByRoleId(role.getId()).stream()
+                        .map(UserRoleEntity::getUserId)
+                        .toList())
+                .orElse(List.of());
+    }
+
+    @Override
+    public boolean hasRole(Long userId, RoleName roleName) {
+        return roleRepository.findByName(roleName)
+                .map(role -> userRoleRepository.existsByUserIdAndRoleId(userId, role.getId()))
+                .orElse(false);
+    }
+
+    @Override
+    public void assignRole(Long userId, RoleName roleName) {
+        RoleEntity role = roleRepository.findByName(roleName)
+                .orElseThrow(() -> new com.parosurvivors.identity.shared.exceptions.ResourceNotFoundException(
+                        "Role not found: " + roleName));
+        if (userRoleRepository.existsByUserIdAndRoleId(userId, role.getId())) {
+            throw new InvalidStateException("User " + userId + " already has role: " + roleName);
+        }
+        UserRoleEntity entity = new UserRoleEntity();
+        entity.setUserId(userId);
+        entity.setRoleId(role.getId());
+        entity.setAssignedAt(LocalDateTime.now());
+        userRoleRepository.save(entity);
+    }
+
+    @Override
+    public void revokeRole(Long userId, RoleName roleName) {
+        RoleEntity role = roleRepository.findByName(roleName)
+                .orElseThrow(() -> new com.parosurvivors.identity.shared.exceptions.ResourceNotFoundException(
+                        "Role not found: " + roleName));
+        if (!userRoleRepository.existsByUserIdAndRoleId(userId, role.getId())) {
+            throw new InvalidStateException("User " + userId + " does not have role: " + roleName);
+        }
+        userRoleRepository.deleteByUserIdAndRoleId(userId, role.getId());
+    }
+
+    @Override
+    public Optional<RoleName> findRoleNameById(Integer roleId) {
+        return roleRepository.findById(roleId).map(RoleEntity::getName);
+    }
+
+    @Override
+    public void removeRoleById(Long userId, Integer roleId) {
+        userRoleRepository.deleteByUserIdAndRoleId(userId, roleId);
     }
 
     private User toDomainWithRoles(UserEntity entity) {

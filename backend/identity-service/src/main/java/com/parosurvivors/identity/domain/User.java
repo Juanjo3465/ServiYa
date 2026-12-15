@@ -35,4 +35,20 @@ public class User {
     public void verifyEmail() {
         this.emailVerified = true;
     }
+
+    public void changeEmail(String newEmail) {
+        this.email = newEmail;
+    }
+
+    public void ban() {
+        this.banned = true;
+    }
+
+    public void unban() {
+        this.banned = false;
+    }
+
+    public void softDelete() {
+        this.deletedAt = LocalDateTime.now();
+    }
 }

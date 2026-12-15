@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
         "JWT_KEY_ID=test-key-1",
         "ENCRYPTION_KEY=serviya-test-pii-key-for-context-load-strong-32chars-min",
         "NOTIFICATIONS_PAYLOAD_KEY=serviya-test-payload-key-0123456789abcdef-strong",
+        "INTERNAL_SERVICE_SECRET=test-internal-secret-32-chars-minimum",
         "serviya.notifications.outbox.relay-enabled=false",
         "serviya.events.outbox.relay-enabled=false",
         "serviya.chat.backfill.enabled=false",

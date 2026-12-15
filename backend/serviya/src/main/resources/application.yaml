@@ -235,6 +235,12 @@ serviya:
       refresh-cookie-same-site: ${JWT_REFRESH_COOKIE_SAME_SITE:Strict}
       # Revocación min_iat (Axis B): TTL de la clave = access-ttl + esta tolerancia de reloj.
       revocation-clock-skew: ${JWT_REVOCATION_CLOCK_SKEW:60s}
+  identity:
+    uri: ${IDENTITY_SERVICE_URI:http://localhost:8083}
+  internal:
+    secret: ${INTERNAL_SERVICE_SECRET:}
+    connect-timeout: ${INTERNAL_CONNECT_TIMEOUT:2s}
+    read-timeout: ${INTERNAL_READ_TIMEOUT:5s}
   word-filter:
     blocked-words: >-
       idiota,imbecil,estupido,estupida,maldito,maldita,mierda,puta,puto,

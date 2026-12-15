@@ -1,0 +1,2 @@
+user default off
+user svc-identity-coord on >test-identity-coord-pass ~lock:* ~fence:* ~rl:* ~auth:min_iat:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists

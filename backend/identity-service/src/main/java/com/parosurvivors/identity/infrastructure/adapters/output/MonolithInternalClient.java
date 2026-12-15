@@ -2,21 +2,24 @@ package com.parosurvivors.identity.infrastructure.adapters.output;
 
 import com.parosurvivors.identity.application.ports.output.NotificationDispatchPort;
 import com.parosurvivors.identity.application.ports.output.UserOnboardingPort;
+import com.parosurvivors.identity.infrastructure.security.InternalSecretFilter;
 import com.parosurvivors.identity.shared.audit.SecurityAuditContext;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 /**
- * Cliente HTTP interno hacia el monolito (Fase 8A — separación sin separar BD ni duplicar secretos de
- * cifrado PII / {@code NOTIFICATIONS_PAYLOAD_KEY}). Propaga {@code X-Request-Id} para trazabilidad.
- * En Fase 8B se sustituirá por outbox/eventos propios de identidad.
+ * Cliente HTTP interno hacia el monolito (Fase 8A).
+ * Configura timeouts explícitos (2s connect / 5s read, S2-06), envía {@code X-Internal-Secret} (S2-04)
+ * y propaga {@code X-Request-Id}.
  */
 @Component
 public class MonolithInternalClient implements NotificationDispatchPort, UserOnboardingPort {
@@ -24,9 +27,21 @@ public class MonolithInternalClient implements NotificationDispatchPort, UserOnb
     private static final Logger log = LoggerFactory.getLogger(MonolithInternalClient.class);
 
     private final RestClient restClient;
+    private final String internalSecret;
 
-    public MonolithInternalClient(@Value("${serviya.monolith.uri:http://backend:8080}") String monolithUri) {
-        this.restClient = RestClient.builder().baseUrl(monolithUri).build();
+    public MonolithInternalClient(
+            @Value("${serviya.monolith.uri:http://backend:8080}") String monolithUri,
+            @Value("${serviya.internal.secret:}") String internalSecret,
+            @Value("${serviya.internal.connect-timeout:2s}") Duration connectTimeout,
+            @Value("${serviya.internal.read-timeout:5s}") Duration readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout((int) connectTimeout.toMillis());
+        factory.setReadTimeout((int) readTimeout.toMillis());
+        this.restClient = RestClient.builder()
+                .baseUrl(monolithUri)
+                .requestFactory(factory)
+                .build();
+        this.internalSecret = internalSecret;
     }
 
     @Override
@@ -43,7 +58,7 @@ public class MonolithInternalClient implements NotificationDispatchPort, UserOnb
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new OnboardingRequest(userId, fullName, role, documentType, documentNumber,
                         phone, addressLine, city, latitude, longitude));
-        withCorrelationId(req).retrieve().toBodilessEntity();
+        withInternalHeaders(req).retrieve().toBodilessEntity();
     }
 
     @Override
@@ -60,17 +75,18 @@ public class MonolithInternalClient implements NotificationDispatchPort, UserOnb
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new DispatchRequest(userId, type, title, message,
                             entityType, entityId, channels, protectedData));
-            withCorrelationId(req).retrieve().toBodilessEntity();
+            withInternalHeaders(req).retrieve().toBodilessEntity();
         } catch (RuntimeException ex) {
             log.warn("No se pudo despachar notificación {} para usuario {} vía monolito interno: {}",
                     type, userId, ex.getMessage());
         }
     }
 
-    private RestClient.RequestBodySpec withCorrelationId(RestClient.RequestBodySpec spec) {
+    private RestClient.RequestBodySpec withInternalHeaders(RestClient.RequestBodySpec spec) {
+        spec.header(InternalSecretFilter.HEADER, internalSecret);
         String corrId = SecurityAuditContext.correlationId();
         if (corrId != null && !corrId.isBlank()) {
-            return spec.header("X-Request-Id", corrId);
+            spec.header("X-Request-Id", corrId);
         }
         return spec;
     }
