@@ -91,7 +91,7 @@ serviya:
     # Resource server ES256 (Fase 4): verifica los access tokens leyendo el JWKS del emisor (monolito) por
     # la red interna. Carga perezosa ⇒ arranca aunque el JWKS no esté todavía. Ya NO usa JWT_SECRET (HS256).
     jwt:
-      jwks-uri: ${JWT_JWKS_URI:http://localhost:8079/.well-known/jwks.json}
+      jwks-uri: ${JWT_JWKS_URI:http://localhost:8083/.well-known/jwks.json}
       issuer: ${JWT_ISSUER:https://auth.serviya.local}
       audience: ${JWT_AUDIENCE:marketplace-api}
       clock-skew: ${JWT_CLOCK_SKEW:60s}

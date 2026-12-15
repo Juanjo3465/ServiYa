@@ -20,11 +20,11 @@ de decisiones transversales (auth, errores, correlación, métricas, CI).
 
 | Servicio | ES256/JWKS | Error + `code` estándar | MDC `correlationId` | `/prometheus` `:9090` | Flyway/`validate` | En CI |
 |---|---|---|---|---|---|---|
-| `serviya` (monolito) | Emisor + RS | 4.4 (`BUSINESS_RULE` 422) | `correlationId` | Sí (`:9090`) | Sí (V1–V5) | Sí |
+| `serviya` (monolito) | RS puro vía JWKS (`withJwkSetUri`, sin `JWT_PRIVATE_KEY` ni `jjwt` en runtime) | 4.4 (`BUSINESS_RULE` 422) | `correlationId` | Sí (`:9090`) | Sí (V1–V5) | Sí |
 | `api-gateway` | Sí (JWKS + `min_iat`) | 4.4 (`GatewayErrorWriter`) | `X-Request-Id` (WebFlux) | Sí (`:9090`) | N/A | Sí |
 | `notifications-service` | Sí | 4.4 | `correlationId` | Sí (`:9090`) | Sí | Sí |
 | `chat-service` | Sí | RFC 9457 (`RATE_LIMITED`, `BAD_REQUEST`, `INTERNAL_ERROR` alineados) | `correlationId` | Sí (`:9090`) | Sí | Sí |
-| `identity-service` | Esqueleto Fase 8A | Pendiente Slice 1+ | `correlationId` (alineado) | Sí (`:9090`) | `validate` | Sí |
+| `identity-service` | Emisor + JWKS + RS (ES256) | 4.4 (`ErrorResponseContractTest` + `RestAccessErrorHandler`) | `correlationId` (`CorrelationIdMdcFilter` + test) | Sí (`:9090`) | `validate` (comparte Flyway V1–V5 del monolito) | Sí (+ SCC JWKS & Auth) |
 
 > **Nota sobre M44 (convergencia futura a RFC 9457):** hoy conviven 4.4 y RFC 9457 (ambos soportados por `api.js`);
 > la convergencia total a RFC 9457 se sigue aparte en M44.

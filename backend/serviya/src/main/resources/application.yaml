@@ -219,22 +219,19 @@ serviya:
       require-digit: ${PASSWORD_REQUIRE_DIGIT:true}
       require-special: ${PASSWORD_REQUIRE_SPECIAL:false}
     jwt:
-      private-key: ${JWT_PRIVATE_KEY:}
-      public-key: ${JWT_PUBLIC_KEY:}
-      key-id: ${JWT_KEY_ID:}
+      # Fase 8A Slice 4 (S4-02/S4-04): resource server ES256 puro vía JWKS de identity-service.
+      # Soporta rotación de claves P1.2 sin redeploy; sin JWT_PRIVATE_KEY ni JWT_PUBLIC_KEY estática.
+      jwks-uri: ${JWT_JWKS_URI:http://localhost:8083/.well-known/jwks.json}
       issuer: ${JWT_ISSUER:https://auth.serviya.local}
       audience: ${JWT_AUDIENCE:marketplace-api}
-      access-ttl: ${JWT_ACCESS_TTL:15m}
       typ: ${JWT_TYP:at+jwt}
-      # Refresh token (Fase 2): familia rotativa, cookie HttpOnly. Secure=false en dev (http); true en prod.
-      refresh-ttl: ${JWT_REFRESH_TTL:30d}
-      refresh-grace: ${JWT_REFRESH_GRACE:15s}
-      refresh-cookie-name: ${JWT_REFRESH_COOKIE_NAME:serviya_refresh}
-      refresh-cookie-path: ${JWT_REFRESH_COOKIE_PATH:/api/v1/auth}
-      refresh-cookie-secure: ${JWT_REFRESH_COOKIE_SECURE:false}
-      refresh-cookie-same-site: ${JWT_REFRESH_COOKIE_SAME_SITE:Strict}
-      # Revocación min_iat (Axis B): TTL de la clave = access-ttl + esta tolerancia de reloj.
-      revocation-clock-skew: ${JWT_REVOCATION_CLOCK_SKEW:60s}
+      clock-skew: ${JWT_CLOCK_SKEW:60s}
+  identity:
+    uri: ${IDENTITY_SERVICE_URI:http://localhost:8083}
+  internal:
+    secret: ${INTERNAL_SERVICE_SECRET:}
+    connect-timeout: ${INTERNAL_CONNECT_TIMEOUT:2s}
+    read-timeout: ${INTERNAL_READ_TIMEOUT:5s}
   word-filter:
     blocked-words: >-
       idiota,imbecil,estupido,estupida,maldito,maldita,mierda,puta,puto,

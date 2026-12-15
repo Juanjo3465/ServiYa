@@ -1,2 +1,2 @@
 user default off
-user svc-serviya-coord on >test-coord-secret ~lock:* ~fence:* ~rl:* ~auth:min_iat:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists
+user svc-serviya-coord on >test-coord-secret ~lock:* ~fence:* ~rl:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists

@@ -21,6 +21,12 @@ scrape_configs:
       - targets: ['gateway:9090']
         labels: { service: gateway }
 
+  - job_name: identity-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['identity-service:9090']
+        labels: { service: identity-service }
+
   - job_name: notifications-service
     metrics_path: /actuator/prometheus
     static_configs:

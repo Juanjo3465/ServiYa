@@ -24,7 +24,8 @@ nor keys (its retry is coordinated with `SKIP LOCKED` in its own DB); it only do
 | `admin` | Human emergency operation | `~*` | `+@all`; only from a bastion; audited |
 | `healthcheck` | Container healthcheck | — | `+ping` only |
 | `monitor` | `redis_exporter` (Phase 5) | `~*` | Read-only + `INFO`/`SLOWLOG`/`LATENCY`/... |
-| `svc-serviya-coord` | The backend: locks (Phase 2) + rate limit (Phase 3) + `min_iat` write (Phase 2B) | `~lock:*` `~fence:*` `~rl:*` `~auth:min_iat:*` | R/W + scripting; `-@dangerous` |
+| `svc-serviya-coord` | The backend monolith: locks (Phase 2) + domain rate limiting (Phase 3). `~auth:min_iat:*` removed in Phase 8A Slice 4 (S4-03; owned exclusively by `svc-identity-coord`) | `~lock:*` `~fence:*` `~rl:*` | R/W + scripting; `-@dangerous` |
+| `svc-identity-coord` *(Phase 8A Slice 2)* | `identity-service`: `min_iat` writes (revocation) + cleanup scheduler locks + auth/email rate limiting (dedicated ACL user, never shares `svc-serviya-coord`) | `~lock:*` `~fence:*` `~rl:*` `~auth:min_iat:*` | R/W + scripting (same allowlist as `svc-serviya-coord`); `-@dangerous` |
 | `svc-gateway-coord` *(Phase 4)* | The gateway: reads `min_iat` (revocation) + rate limiting on `rl:*` — global token-bucket ceiling **and** per-IP auth quotas in a sliding window (ported from the monolith, T4.9) | `~auth:min_iat:*` `~rl:*` | `+@connection +ping +get +hmget +hset +pexpire +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script\|load +script\|exists` (no `lock:*`) |
 | `svc-notifications-coord` | `notifications-service`: availability probing (degraded mode D-07/1a) | none (`resetkeys`) | `+@connection +ping` only |
 | `chat` | `chat-service`: message rate limiting and single-use WS tickets | `~chat:*` | R/W + `EXPIRE`/`TTL`/`INCR`/`SCAN`; no PUB/SUB, `KEYS`, or `FLUSH*` |
@@ -49,6 +50,7 @@ Not every microservice needs `redis-cache`; adding a Redis dependency only makes
 - **`api-gateway`**: **does NOT use `redis-cache`**. Its hot-path reads (`auth:min_iat:*` and `rl:v1:*`) are coordination state that lives exclusively in `redis-coord` (`noeviction`).
 - **`notifications-service`**: **does NOT use `redis-cache`**. Its only static catalog (`notification_channels`: 2 rows) is cached locally in JVM memory (`NotificationChannelService`), keeping zero runtime dependency on `redis-cache`.
 - **`chat-service`**: **does NOT use `redis-cache` today**. It only needs to provision `svc-chat-cache` (`~cache:chat:*`) if future load justifies caching its `user-projection` directory; **never** move single-use WebSocket tickets (`chat:ws-ticket:*`, security/one-time) or online presence/rate-limits out of `redis-coord` / `chat-pubsub` into an LFU-evictable cache.
+- **`identity-service`**: **does NOT use `redis-cache`**. Auth state (`auth:min_iat:*`, auth rate-limits, scheduler locks) is coordination/security state that belongs exclusively in `redis-coord` (`noeviction`) under `svc-identity-coord`.
 
 > The app's `client-name` = `spring.application.name` (to identify the connection in `CLIENT LIST`).
 > During the tests of each phase, review `ACL LOG` and trim permissions to the minimum necessary.

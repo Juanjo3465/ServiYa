@@ -24,10 +24,11 @@ spec:
             - secretRef: { name: serviya-secrets }
           env:
             - { name: MONOLITH_URI, value: http://backend:8080 }
+            - { name: IDENTITY_SERVICE_URI, value: http://identity-service:8083 }
             - { name: NOTIFICATIONS_SERVICE_URI, value: http://notifications-service:8082 }
             - { name: CHAT_SERVICE_URI, value: http://chat-service:8000 }
             - { name: CHAT_WS_URI, value: ws://chat-service:8000 }
-            - { name: JWT_JWKS_URI, value: http://backend:8080/.well-known/jwks.json }
+            - { name: JWT_JWKS_URI, value: http://identity-service:8083/.well-known/jwks.json }
             - { name: JWT_ISSUER, value: https://auth.serviya.local }
             - { name: JWT_AUDIENCE, value: marketplace-api }
             - { name: GATEWAY_CORS_ALLOWED_ORIGINS, value: "http://localhost:5173,http://127.0.0.1:5173" }

@@ -1,20 +1,8 @@
 package com.parosurvivors.serviya.config;
 
 import com.nimbusds.jose.JOSEObjectType;
-import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.jwk.Curve;
-import com.nimbusds.jose.jwk.ECKey;
-import com.nimbusds.jose.jwk.JWKSet;
-import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
-import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier;
-import com.nimbusds.jose.proc.JWSVerificationKeySelector;
-import com.nimbusds.jose.proc.SecurityContext;
-import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import com.parosurvivors.serviya.shared.exception.handlers.RestAccessErrorHandler;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtAudienceValidator;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtKeys;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,6 +14,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
@@ -36,20 +25,17 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtGra
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * Seguridad del monolito como <b>resource server estándar</b> (Fase 4): valida el access token ES256 con la
- * clave pública del emisor (ES256 + {@code iss}/{@code aud}/{@code typ}/timestamps), igual que el gateway.
- * Sustituye la verificación propia ({@code JwtAuthenticationFilter}/{@code JwtService.resolve}).
+ * Seguridad del monolito como <b>resource server estándar puro</b> (Fase 8A Slice 4): valida el access token
+ * ES256 leyendo el JWKS privado de {@code identity-service} ({@code ES256} + {@code iss}/{@code aud}/{@code typ}
+ * + timestamps con {@code clockSkew} configurable), idéntico a gateway, notifications-service y chat-service.
  *
- * <p><b>Lo que ya NO vive aquí</b> (decisión #8, lo aplica el gateway): la autorización por rol por ruta
- * (los antiguos {@code hasRole("ADMIN")} pasan a {@code authenticated()}), la revalidación de roles/estado
- * por petición (M34: ahora la revocación es inmediata vía {@code min_iat} en el gateway), el CORS
- * (centralizado en el borde, T4.5) y TODO el rate limiting del borde: el techo global {@code api-default}
- * (T3.9) y las cuotas de auth por IP de {@code /api/v1/auth/**} (login/registro/reset) — ambos viven ahora
- * en el gateway (T4.9/P3.7; el {@code RateLimitingFilter} propio se eliminó). Control compensatorio: los
- * servicios solo son alcanzables a través del gateway (P3.8).</p>
+ * <p><b>Lo que ya NO vive aquí</b>: la emisión de tokens y el JWKS viven exclusivamente en {@code identity-service}
+ * (Fase 8A); la autorización por rol por ruta, la revocación inmediata vía {@code min_iat}, el CORS y el rate
+ * limiting de borde ({@code api-default} y {@code /api/v1/auth/**}) los aplica {@code api-gateway}. Control
+ * compensatorio: el monolito solo es alcanzable a través del gateway (y {@code /internal/**} exige
+ * {@code X-Internal-Secret} mediante {@code InternalSecretFilter}).</p>
  *
- * <p>En el monolito queda solo el rate limiting <b>domain-aware</b>: la cuota por CORREO de recuperación
- * ({@code reset-email}) en {@code AuthController} y el interceptor {@code @RateLimit} por endpoint.</p>
+ * <p>En el monolito queda solo el rate limiting <b>domain-aware</b> vía el interceptor {@code @RateLimit}.</p>
  */
 @Configuration
 // M1: habilita @PreAuthorize/@PostAuthorize para la autorización fina futura (p. ej. un OwnershipChecker
@@ -58,8 +44,7 @@ import org.springframework.security.web.SecurityFilterChain;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final JwtKeys jwtKeys;
-    private final JwtProperties jwtProperties;
+    private final ResourceServerJwtProperties jwtProperties;
     private final RestAccessErrorHandler restAccessErrorHandler;
 
     @Bean
@@ -68,22 +53,21 @@ public class SecurityConfig {
     }
 
     /**
-     * Decoder ES256 construido con la clave pública local del emisor (sin auto-llamada HTTP al JWKS): el
-     * monolito ES el emisor y ya tiene la clave en {@link JwtKeys}. Acepta {@code typ=at+jwt} y valida
-     * {@code iss}/{@code aud}/timestamps. Configuración equivalente a la del gateway (que sí lee el JWKS).
+     * Decoder ES256 que lee el JWKS de {@code identity-service} (carga perezosa: arranca aunque el emisor
+     * no esté disponible aún, y soporta rotación de claves P1.2 sin redeploy). Acepta {@code typ=at+jwt}
+     * y valida {@code iss}/{@code aud}/timestamps con {@code clockSkew} configurable.
      */
     @Bean
     public JwtDecoder jwtDecoder() {
-        ECKey jwk = new ECKey.Builder(Curve.P_256, jwtKeys.publicKey()).keyID(jwtKeys.keyId()).build();
-        JWKSource<SecurityContext> jwkSource = new ImmutableJWKSet<>(new JWKSet(jwk));
-        DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
-        processor.setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(
-                new JOSEObjectType(jwtProperties.getTyp()), JOSEObjectType.JWT, null));
-        processor.setJWSKeySelector(new JWSVerificationKeySelector<>(JWSAlgorithm.ES256, jwkSource));
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwtProperties.getJwksUri())
+                .jwsAlgorithm(SignatureAlgorithm.ES256)
+                .jwtProcessorCustomizer(processor -> processor.setJWSTypeVerifier(
+                        new DefaultJOSEObjectTypeVerifier<>(
+                                new JOSEObjectType(jwtProperties.getTyp()), JOSEObjectType.JWT, null)))
+                .build();
 
-        NimbusJwtDecoder decoder = new NimbusJwtDecoder(processor);
         OAuth2TokenValidator<Jwt> validators = new DelegatingOAuth2TokenValidator<>(
-                new JwtTimestampValidator(),
+                new JwtTimestampValidator(jwtProperties.getClockSkew()),
                 new JwtIssuerValidator(jwtProperties.getIssuer()),
                 new JwtAudienceValidator(jwtProperties.getAudience()));
         decoder.setJwtValidator(validators);
@@ -113,12 +97,11 @@ public class SecurityConfig {
             // (requireOwnership/requireParticipant). Así ningún endpoint queda abierto "por olvido" y los
             // endpoints nuevos nacen cerrados salvo que se declaren públicos a propósito.
             .authorizeHttpRequests(auth -> auth
-                // --- Público: autenticación (login/registro/recuperación) — RF-001/RF-002 ---
-                .requestMatchers("/api/v1/auth/**").permitAll()
                 // --- Público: documentación OpenAPI/Swagger ---
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
-                // --- Público: JWKS (clave pública ES256; la consumen gateway y servicios por la red interna) ---
-                .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
+                // --- Interno (solo red privada; el gateway bloquea /internal/** con denyAll()) ---
+                .requestMatchers("/internal/**").permitAll()
+                // (JWKS movido a identity-service en Fase 8A — Slice 1; /api/v1/auth/** movido en Slice 2)
 
                 // Área propia del oferente: SIEMPRE login. ANTES de la regla pública de abajo para que "me"
                 // no haga match con el comodín del id.

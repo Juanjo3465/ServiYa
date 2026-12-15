@@ -158,8 +158,8 @@ public class GatewaySecurityConfig {
                         // Kubernetes, así que se deja sin auth (T6.23 + Lab 05/06). En el puerto público 8080
                         // no hay actuator montado, así que no expone nada al borde.
                         .pathMatchers("/actuator/**").permitAll()
-                        // Fallback de los circuit breakers: solo se alcanza por forward: interno, nunca desde fuera.
-                        .pathMatchers("/__fallback/**").denyAll()
+                        // Fallback de los circuit breakers y endpoints internos entre servicios: nunca alcanzables desde fuera.
+                        .pathMatchers("/__fallback/**", "/internal/**").denyAll()
                         // WebSocket del chat: lo autentica el chat-service con un ticket de un solo uso en la
                         // query (los navegadores no pueden poner Authorization en el handshake WS), así que el
                         // borde lo deja pasar. Va ANTES de /api/chat/** para no exigirle Bearer. El JWKS NO se

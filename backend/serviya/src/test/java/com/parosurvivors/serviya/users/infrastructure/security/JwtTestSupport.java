@@ -1,10 +1,14 @@
 package com.parosurvivors.serviya.users.infrastructure.security;
 
-import java.time.Duration;
+import java.security.KeyFactory;
+import java.security.interfaces.ECPrivateKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Base64;
 
 /**
- * Claves EC P-256 de PRUEBA (generadas con openssl, base64 del DER) y una factoría de {@link JwtProperties}
- * para los tests de la emisión ES256 (Fase 1). No usar fuera de tests.
+ * Claves EC P-256 de PRUEBA para tests de verificación del resource server en el monolito.
+ * Desde Fase 8A Slice 2, el monolito no carga clave privada en producción; {@link #testPrivateKey()}
+ * se usa solo para firmar tokens sintéticos en tests de verificación ({@code JwtDecoderTokenContractTest}).
  */
 public final class JwtTestSupport {
 
@@ -18,15 +22,12 @@ public final class JwtTestSupport {
 
     private JwtTestSupport() {}
 
-    public static JwtProperties properties() {
-        JwtProperties p = new JwtProperties();
-        p.setPrivateKey(PRIVATE_KEY);
-        p.setPublicKey(PUBLIC_KEY);
-        p.setKeyId(KEY_ID);
-        p.setIssuer(ISSUER);
-        p.setAudience(AUDIENCE);
-        p.setAccessTtl(Duration.ofMinutes(15));
-        p.setTyp("at+jwt");
-        return p;
+    public static ECPrivateKey testPrivateKey() {
+        try {
+            byte[] der = Base64.getDecoder().decode(PRIVATE_KEY);
+            return (ECPrivateKey) KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(der));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to load test EC private key", ex);
+        }
     }
 }

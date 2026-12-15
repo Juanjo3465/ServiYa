@@ -59,9 +59,9 @@ jobs:
           java-version: "21"
           cache: maven
 
-      # Publica el stub jar del PRODUCTOR (emisor del JWKS) en el repo Maven local del runner.
-      - name: install stub del productor (monolito)
-        working-directory: backend/serviya
+      # Publica el stub jar del PRODUCTOR del JWKS (identity-service, Fase 8A Slice 1) en el repo Maven local del runner.
+      - name: install stub del productor (identity-service)
+        working-directory: backend/identity-service
         run: |
           chmod +x ./mvnw
           ./mvnw -B --no-transfer-progress install -DskipTests

@@ -28,6 +28,7 @@ import org.springframework.test.web.servlet.ResultMatcher;
         "JWT_KEY_ID=test-key-1",
         "ENCRYPTION_KEY=serviya-test-pii-key-for-context-load-strong-32chars-min",
         "NOTIFICATIONS_PAYLOAD_KEY=serviya-test-payload-key-0123456789abcdef-strong",
+        "INTERNAL_SERVICE_SECRET=test-internal-secret-32-chars-minimum",
         "serviya.notifications.outbox.relay-enabled=false",
         "serviya.events.outbox.relay-enabled=false",
         "serviya.chat.backfill.enabled=false",
@@ -88,12 +89,11 @@ class SecurityAuthorizationTest {
     }
 
     // ---------------------------------------------------------------------
-    // PÚBLICOS: sin JWT -> NO 401/403 (catálogo/reputación + jwks)
+    // PÚBLICOS: sin JWT -> NO 401/403 (catálogo/reputación; el JWKS vive en identity-service desde Fase 8A Slice 1)
     // ---------------------------------------------------------------------
 
     @Test
     void anonymous_publicCatalog_isAllowed() throws Exception {
-        mockMvc.perform(get("/.well-known/jwks.json")).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/services")).andExpect(notBlockedBySecurity());
         mockMvc.perform(get("/api/v1/services/search")).andExpect(notBlockedBySecurity());
         mockMvc.perform(get("/api/v1/categories")).andExpect(notBlockedBySecurity());

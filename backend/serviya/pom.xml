@@ -185,24 +185,27 @@
 			<scope>test</scope>
 		</dependency>
 
+		<!-- jjwt: solo en tests para firmar tokens ES256/HS256 sintéticos en JwtDecoderTokenContractTest.
+		     El monolito es resource server puro (Fase 8A Slice 4 / S4-03) y verifica vía Spring Security + Nimbus JWKS. -->
 		<dependency>
 			<groupId>io.jsonwebtoken</groupId>
 			<artifactId>jjwt-api</artifactId>
 			<version>0.12.6</version>
+			<scope>test</scope>
 		</dependency>
 
 		<dependency>
 			<groupId>io.jsonwebtoken</groupId>
 			<artifactId>jjwt-impl</artifactId>
 			<version>0.12.6</version>
-			<scope>runtime</scope>
+			<scope>test</scope>
 		</dependency>
 
 		<dependency>
 			<groupId>io.jsonwebtoken</groupId>
 			<artifactId>jjwt-jackson</artifactId>
 			<version>0.12.6</version>
-			<scope>runtime</scope>
+			<scope>test</scope>
 		</dependency>
 
 		<!-- Nimbus JOSE+JWT: construye el JWKS (claves publicas ES256) que publica JwksController (Fase 1
@@ -273,20 +276,7 @@
 					</excludes>
 				</configuration>
 			</plugin>
-			<!-- Spring Cloud Contract (T6.18): genera, a partir de los contratos en
-			     src/test/resources/contracts/, (a) tests que verifican que este PRODUCTOR (monolito) honra el
-			     contrato y (b) stubs para que los consumidores (gateway/notif/chat) prueben contra ellos.
-			     testMode MOCKMVC (default): usa RestAssuredMockMvc sobre la clase base. -->
-			<plugin>
-				<groupId>org.springframework.cloud</groupId>
-				<artifactId>spring-cloud-contract-maven-plugin</artifactId>
-				<version>${spring-cloud-contract.version}</version>
-				<extensions>true</extensions>
-				<configuration>
-					<testFramework>JUNIT5</testFramework>
-					<baseClassForTests>com.parosurvivors.serviya.contract.ContractVerifierBase</baseClassForTests>
-				</configuration>
-			</plugin>
+			<!-- Contratos SCC de JWKS y Auth movidos a backend/identity-service en Fase 8A Slices 1-2. -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>

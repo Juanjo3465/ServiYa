@@ -3,32 +3,24 @@ package com.parosurvivors.serviya.users.application.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.parosurvivors.serviya.shared.contract.PageResult;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
-import com.parosurvivors.serviya.users.api.dto.CreateUserAccountCommand;
 import com.parosurvivors.serviya.users.api.dto.UserSearchCriteria;
 import com.parosurvivors.serviya.users.api.dto.UserSnapshot;
 import com.parosurvivors.serviya.users.api.dto.UserSummary;
 import com.parosurvivors.serviya.users.application.dto.item.UserSummaryItem;
-import com.parosurvivors.serviya.users.application.ports.input.UserCreationServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.UserDeletionServicePort;
+import com.parosurvivors.serviya.users.application.ports.input.RoleServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.UserQueryServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.UserRoleServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.UserServicePort;
-import com.parosurvivors.serviya.users.application.ports.input.RoleServicePort;
 import com.parosurvivors.serviya.users.domain.Role;
 import com.parosurvivors.serviya.users.domain.RoleName;
 import com.parosurvivors.serviya.users.domain.User;
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,13 +33,7 @@ class UserApiFacadeTest {
     @Mock
     private UserQueryServicePort userQueryServicePort;
     @Mock
-    private UserServicePort userServicePort;
-    @Mock
-    private UserCreationServicePort userCreationServicePort;
-    @Mock
     private UserRoleServicePort userRoleServicePort;
-    @Mock
-    private UserDeletionServicePort userDeletionServicePort;
     @Mock
     private RoleServicePort roleServicePort;
 
@@ -84,7 +70,8 @@ class UserApiFacadeTest {
     }
 
     @Test
-    void searchMapsPageToContract() {        UserSummaryItem item = new UserSummaryItem(
+    void searchMapsPageToContract() {
+        UserSummaryItem item = new UserSummaryItem(
                 1L, "luis@example.com", "Luis", null, false, null,
                 LocalDateTime.of(2026, 2, 3, 4, 5));
         when(userQueryServicePort.searchUsers(any(), any(PageRequest.class)))
@@ -100,37 +87,10 @@ class UserApiFacadeTest {
     }
 
     @Test
-    void assignRoleConvertsContractStringToInternalRole() {
-        facade.assignRole(5L, "OFFERER");
-
-        verify(userRoleServicePort).assignRole(5L, RoleName.OFFERER);
-    }
-
-    @Test
-    void assignRoleRejectsUnknownRole() {
-        assertThatThrownBy(() -> facade.assignRole(5L, "SUPERUSER"))
+    void findUserIdsByRoleRejectsUnknownRole() {
+        assertThatThrownBy(() -> facade.findUserIdsByRole("SUPERUSER"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("SUPERUSER");
-    }
-
-    @Test
-    void createUserAccountMapsAllContractFieldsToInternalCommand() {
-        User created = User.builder().id(11L).email("new@example.com")
-                .createdAt(LocalDateTime.now()).roles(List.of(RoleName.CLIENT)).build();
-        when(userCreationServicePort.createUserAccount(any())).thenReturn(created);
-
-        UserSnapshot snapshot = facade.createUserAccount(new CreateUserAccountCommand(
-                "new@example.com", "raw-pass", "New User", "CLIENT",
-                "CC", "123", "3001234567", true,
-                "Calle 1", "Bogota", new BigDecimal("4.6"), new BigDecimal("-74.1")));
-
-        ArgumentCaptor<com.parosurvivors.serviya.users.application.dto.command.CreateUserAccountCommand> captor =
-                ArgumentCaptor.forClass(com.parosurvivors.serviya.users.application.dto.command.CreateUserAccountCommand.class);
-        verify(userCreationServicePort).createUserAccount(captor.capture());
-        assertThat(captor.getValue().email()).isEqualTo("new@example.com");
-        assertThat(captor.getValue().role()).isEqualTo("CLIENT");
-        assertThat(captor.getValue().latitude()).isEqualByComparingTo("4.6");
-        assertThat(snapshot.id()).isEqualTo(11L);
     }
 
     @Test
@@ -143,5 +103,4 @@ class UserApiFacadeTest {
                 .extracting(role -> role.id() + ":" + role.name())
                 .containsExactly("1:CLIENT", "3:ADMIN");
     }
-
 }
