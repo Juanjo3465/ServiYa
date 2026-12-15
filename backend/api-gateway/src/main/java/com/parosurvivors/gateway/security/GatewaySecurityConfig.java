@@ -70,11 +70,12 @@ public class GatewaySecurityConfig {
     /**
      * Circuit breaker de {@code redis-coord} para el chequeo de {@code min_iat} y rate limiting: abre rápido
      * ante fallos (5 llamadas, &gt;50% error) y se mantiene abierto 5 s antes de tantear media-apertura.
-     * Se crea vía {@link CircuitBreakerRegistry} enlazado a Micrometer ({@link TaggedCircuitBreakerMetrics},
-     * BK-03) para exponer {@code resilience4j_circuitbreaker_state{name="redis-coord",...}} a Prometheus.
+     * Se crea desde un {@link CircuitBreakerRegistry} local (sin exponerlo como {@code @Bean} para no
+     * sobreescribir el registry autoconfigurado de Spring Cloud Gateway para rutas) enlazado a Micrometer
+     * ({@link TaggedCircuitBreakerMetrics}, BK-03) para exponer {@code resilience4j_circuitbreaker_state{name="redis-coord",...}}.
      */
     @Bean
-    public CircuitBreakerRegistry redisCoordCircuitBreakerRegistry(MeterRegistry meters) {
+    public CircuitBreaker redisCoordCircuitBreaker(MeterRegistry meters) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
                 .slidingWindowSize(10)
@@ -84,12 +85,7 @@ public class GatewaySecurityConfig {
                 .build();
         CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(config);
         TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(registry).bindTo(meters);
-        return registry;
-    }
-
-    @Bean
-    public CircuitBreaker redisCoordCircuitBreaker(CircuitBreakerRegistry redisCoordCircuitBreakerRegistry) {
-        return redisCoordCircuitBreakerRegistry.circuitBreaker("redis-coord");
+        return registry.circuitBreaker("redis-coord");
     }
 
     /**

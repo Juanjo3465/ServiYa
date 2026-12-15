@@ -1,6 +1,7 @@
 package com.parosurvivors.serviya.statistics.application.services;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 import com.parosurvivors.serviya.feedback.api.FeedbackQueryApi;
@@ -9,6 +10,7 @@ import com.parosurvivors.serviya.services.api.ServiceQueryApi;
 import com.parosurvivors.serviya.services.api.dto.CategorySnapshot;
 import com.parosurvivors.serviya.shared.contract.Roles;
 import com.parosurvivors.serviya.statistics.application.dto.response.PlatformStatsResponse;
+import com.parosurvivors.serviya.statistics.infrastructure.adapters.input.StatisticsController;
 import com.parosurvivors.serviya.users.api.UserQueryApi;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -55,12 +57,20 @@ class PlatformStatsServiceTest {
     }
 
     @Test
-    void returnsZerosWhenADependencyFails() {
+    void propagatesFailureToAvoidCachePoisoningAndControllerReturnsZeros() {
         when(userQueryApi.findUserIdsByRole(Roles.OFFERER))
                 .thenThrow(new IllegalStateException("users down"));
 
-        PlatformStatsResponse response = service.getPlatformStats();
+        // F6-03: el servicio @Cacheable propaga la excepción para no contaminar redis-cache con ceros
+        assertThatThrownBy(() -> service.getPlatformStats())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("users down");
 
+        // El fallback degradado (0, 0, 0.0, 0) vive en StatisticsController
+        StatisticsController controller = new StatisticsController(service);
+        PlatformStatsResponse response = controller.getPlatformStats().getBody();
+
+        assertThat(response).isNotNull();
         assertThat(response.activeOfferers()).isZero();
         assertThat(response.completedServices()).isZero();
         assertThat(response.averageRating()).isZero();
