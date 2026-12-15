@@ -166,6 +166,18 @@ resilience4j:
         wait-duration-in-open-state: 10s            # abierto: 10s de fail-fast antes de volver a probar
         permitted-number-of-calls-in-half-open-state: 3   # en half-open deja 3 pruebas; si pasan, cierra
         automatic-transition-from-open-to-half-open-enabled: true  # pasa a half-open por tiempo aunque no llegue tráfico
+      # Circuit breaker INDEPENDIENTE para redis-cache (F6-19): nunca comparte estado con redis-coord.
+      redis-cache:
+        register-health-indicator: false
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 300ms
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
 
 management:
   # Puerto de management SEPARADO y NO publicado al host (Fase 5): docker-compose solo expone el 8080,

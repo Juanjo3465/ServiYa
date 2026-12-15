@@ -3,8 +3,10 @@ package com.parosurvivors.serviya.feedback.application.services;
 import com.parosurvivors.serviya.feedback.application.ports.input.ServiceFeedbackTagCatalogServicePort;
 import com.parosurvivors.serviya.feedback.application.ports.output.ServiceFeedbackTagCatalogPersistencePort;
 import com.parosurvivors.serviya.feedback.domain.ServiceFeedbackTagCatalog;
+import com.parosurvivors.serviya.shared.cache.CacheNames;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -18,6 +20,7 @@ public class ServiceFeedbackTagCatalogService implements ServiceFeedbackTagCatal
     private final ServiceFeedbackTagCatalogPersistencePort serviceFeedbackTagCatalogPersistencePort;
 
     @Override
+    @Cacheable(cacheNames = CacheNames.SERVICE_FEEDBACK_TAGS, key = "'" + CacheNames.TAGS_KEY + "'")
     public List<ServiceFeedbackTagCatalog> getCatalog() {
         return serviceFeedbackTagCatalogPersistencePort.findAll();
     }

@@ -2,10 +2,16 @@ package com.parosurvivors.serviya.shared.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.parosurvivors.serviya.profiles.application.dto.result.CoordinatesResult;
+import com.parosurvivors.serviya.profiles.infrastructure.adapters.output.CachedGeocodeResult;
+import com.parosurvivors.serviya.profiles.infrastructure.adapters.output.GeocodingCacheSupport;
 import com.parosurvivors.serviya.statistics.application.dto.response.PlatformStatsResponse;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.SocketOptions;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -60,7 +66,8 @@ class RedisCacheConfigTest {
     static RedisCacheManager cacheManagerV1;
 
     private static final List<CacheSpec> SPECS = List.of(
-            CacheSpec.of("platform-stats", Duration.ofSeconds(100), PlatformStatsResponse.class));
+            CacheSpec.of("platform-stats", Duration.ofSeconds(100), PlatformStatsResponse.class),
+            CacheSpec.of(CacheNames.GEOCODING, Duration.ofHours(24), CachedGeocodeResult.class));
 
     @BeforeAll
     static void setUp() {
@@ -186,6 +193,83 @@ class RedisCacheConfigTest {
             assertThat(meters.get("redis.cache.error").tag("cache", "platform-stats").tag("operation", "put")
                     .counter().count()).isEqualTo(2.0);
         }
+    }
+
+    @Test
+    void circuitBreakerRedisCacheAbreYHaceFastFailEnMenosDe50ms() {
+        // F6-19: circuit breaker independiente "redis-cache" decorando RedisCacheWriter.
+        CircuitBreakerConfig cbConfig = CircuitBreakerConfig.custom()
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .slidingWindowSize(4)
+                .minimumNumberOfCalls(2)
+                .failureRateThreshold(50f)
+                .waitDurationInOpenState(Duration.ofSeconds(10))
+                .build();
+        CircuitBreaker cacheBreaker = CircuitBreaker.of("redis-cache", cbConfig);
+
+        LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
+                .commandTimeout(Duration.ofMillis(250))
+                .clientOptions(ClientOptions.builder()
+                        .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(250)).build())
+                        .build())
+                .build();
+        LettuceConnectionFactory dead =
+                new LettuceConnectionFactory(new RedisStandaloneConfiguration("127.0.0.1", 6391), clientConfig);
+        dead.afterPropertiesSet();
+        dead.start();
+        try {
+            RedisCacheManager mgr = RedisCacheConfig.buildCacheManager(dead, "serviya", "v1", SPECS, cacheBreaker);
+            mgr.afterPropertiesSet();
+            Cache deadCache = mgr.getCache("platform-stats");
+            assertThat(deadCache).isNotNull();
+
+            // 2 fallos reales contra el puerto cerrado abren el breaker
+            for (int i = 0; i < 2; i++) {
+                try {
+                    deadCache.get("summary");
+                } catch (RuntimeException ignored) {
+                    // esperado: fallo de conexión
+                }
+            }
+            assertThat(cacheBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+
+            // Con el breaker ABIERTO, la siguiente llamada debe hacer fast-fail en < 50 ms sin tocar la red
+            long startNs = System.nanoTime();
+            RuntimeException fastFail = null;
+            try {
+                deadCache.get("summary");
+            } catch (RuntimeException ex) {
+                fastFail = ex;
+            }
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+
+            assertThat(fastFail).isNotNull();
+            assertThat(elapsedMs).isLessThan(50L);
+        } finally {
+            dead.destroy();
+        }
+    }
+
+    @Test
+    void geocodingUsaHashSha256SinPiiYNegativeCaching() {
+        // F6-20: clave determinística sin PII + wrapper CachedGeocodeResult para negative caching
+        String h1 = GeocodingCacheSupport.hashKey("  Calle 10 # 5-20  ", "Bogotá");
+        String h2 = GeocodingCacheSupport.hashKey("calle 10 # 5-20", "bogotá");
+        assertThat(h1).isEqualTo(h2).hasSize(24).doesNotContain("calle").doesNotContain("bogot");
+
+        Cache geoCache = cacheManagerV1.getCache(CacheNames.GEOCODING);
+        assertThat(geoCache).isNotNull();
+
+        CachedGeocodeResult found = CachedGeocodeResult.of(new CoordinatesResult(new BigDecimal("4.6097"), new BigDecimal("-74.0817")));
+        geoCache.put(h1, found);
+        assertThat(geoCache.get(h1, CachedGeocodeResult.class)).isEqualTo(found);
+
+        String missingKey = GeocodingCacheSupport.hashKey("Direccion Inexistente 999", "Nowhere");
+        geoCache.put(missingKey, CachedGeocodeResult.notFound());
+        CachedGeocodeResult cachedMissing = geoCache.get(missingKey, CachedGeocodeResult.class);
+        assertThat(cachedMissing).isNotNull();
+        assertThat(cachedMissing.found()).isFalse();
+        assertThat(cachedMissing.coordinates()).isNull();
     }
 
     @Configuration

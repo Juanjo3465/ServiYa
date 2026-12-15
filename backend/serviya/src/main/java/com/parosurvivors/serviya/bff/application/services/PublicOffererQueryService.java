@@ -11,12 +11,14 @@ import com.parosurvivors.serviya.profiles.api.dto.ProfileSnapshot;
 import com.parosurvivors.serviya.services.api.ServiceQueryApi;
 import com.parosurvivors.serviya.services.api.dto.CategorySnapshot;
 import com.parosurvivors.serviya.services.api.dto.ServiceSnapshot;
+import com.parosurvivors.serviya.shared.cache.CacheNames;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -61,6 +63,7 @@ public class PublicOffererQueryService {
                 services);
     }
 
+    @Cacheable(cacheNames = CacheNames.OFFERER_SUMMARY, key = "#userId")
     public OffererSummaryView getSummary(Long userId) {
         OffererProfileSnapshot offererProfile = profileQueryApi.findOffererProfile(userId)
                 .orElseThrow(() -> new ResourceNotFoundException(

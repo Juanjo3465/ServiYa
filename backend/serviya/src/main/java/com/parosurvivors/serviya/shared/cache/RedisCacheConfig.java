@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.parosurvivors.serviya.shared.config.AppRedisProperties;
 import com.parosurvivors.serviya.shared.config.RedisCoordConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
@@ -60,15 +62,21 @@ public class RedisCacheConfig implements CachingConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(RedisCacheConfig.class);
 
+    public static final String BREAKER_NAME = "redis-cache";
+
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(10);
     private static final double JITTER_RATIO = 0.10;
     private static final int SCAN_BATCH_SIZE = 1000;
     private static final long WARN_THROTTLE_NANOS = Duration.ofSeconds(30).toNanos();
 
     private final ObjectProvider<MeterRegistry> meterRegistryProvider;
+    private final ObjectProvider<CircuitBreakerRegistry> circuitBreakerRegistryProvider;
 
-    public RedisCacheConfig(ObjectProvider<MeterRegistry> meterRegistryProvider) {
+    public RedisCacheConfig(
+            ObjectProvider<MeterRegistry> meterRegistryProvider,
+            ObjectProvider<CircuitBreakerRegistry> circuitBreakerRegistryProvider) {
         this.meterRegistryProvider = meterRegistryProvider;
+        this.circuitBreakerRegistryProvider = circuitBreakerRegistryProvider;
     }
 
     @Bean
@@ -113,15 +121,27 @@ public class RedisCacheConfig implements CachingConfigurer {
         if (keyVersion == null || keyVersion.isBlank()) {
             keyVersion = "v1";
         }
-        return buildCacheManager(factory, appName, keyVersion, specs);
+        CircuitBreakerRegistry cbRegistry = circuitBreakerRegistryProvider.getIfAvailable();
+        CircuitBreaker cacheBreaker = cbRegistry != null ? cbRegistry.circuitBreaker(BREAKER_NAME) : null;
+        return buildCacheManager(factory, appName, keyVersion, specs, cacheBreaker);
     }
 
-    /** Construye el {@link RedisCacheManager} (extraído para pruebas de migración {@code v1}→{@code v2}). */
+    /** Construye el {@link RedisCacheManager} sin circuit breaker (tests de contrato básicos). */
     public static RedisCacheManager buildCacheManager(
             LettuceConnectionFactory factory,
             String appName,
             String keyVersion,
             List<CacheSpec> specs) {
+        return buildCacheManager(factory, appName, keyVersion, specs, null);
+    }
+
+    /** Construye el {@link RedisCacheManager} con {@link CircuitBreaker} opcional ({@code redis-cache}, F6-19). */
+    public static RedisCacheManager buildCacheManager(
+            LettuceConnectionFactory factory,
+            String appName,
+            String keyVersion,
+            List<CacheSpec> specs,
+            CircuitBreaker cacheBreaker) {
         ObjectMapper cacheMapper = cacheObjectMapper();
         String prefix = "cache:" + appName + ":" + keyVersion + ":";
 
@@ -147,6 +167,9 @@ public class RedisCacheConfig implements CachingConfigurer {
         // SCAN en lugar de KEYS (el usuario ACL svc-serviya-cache no tiene permiso KEYS).
         RedisCacheWriter writer =
                 RedisCacheWriter.nonLockingRedisCacheWriter(factory, BatchStrategies.scan(SCAN_BATCH_SIZE));
+        if (cacheBreaker != null) {
+            writer = new CircuitBreakingRedisCacheWriter(writer, cacheBreaker);
+        }
 
         return RedisCacheManager.builder(writer)
                 .cacheDefaults(defaults)

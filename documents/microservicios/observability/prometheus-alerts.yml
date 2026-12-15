@@ -162,6 +162,15 @@ groups:
           summary: "redis-cache is DOWN or unreachable"
           description: "redis-cache-exporter cannot scrape redis-cache for >1m. App continues serving from DB (slower); inspect redis-cache and redis_cache_error_total."
 
+      # --- redis-cache circuit breaker OPEN (independent from redis-coord, F6-19) ---
+      - alert: RedisCacheBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="redis-cache",state="open"} == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-cache circuit breaker OPEN"
+          description: "redis-cache is failing or slow; the monolith fast-fails cache calls to DB without waiting for the 300ms timeout."
+
       # --- Lost distributed locks on renew OR release (captures first-ever event on lazy series, BK-02 + BK-04) ---
       - alert: RedisLockLost
         expr: >

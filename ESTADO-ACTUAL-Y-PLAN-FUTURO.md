@@ -830,10 +830,11 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     y revalidación de roles contra MySQL por request) **dejó de aplicar en esta arquitectura** porque la
     autenticación pasó a JWT ES256 stateless validado por JWKS + umbral `auth:min_iat:{userId}` en `redis-coord`
     (el gateway revoca sesiones al instante sin consultar MySQL).
-  - **Ya implementado (Fase 6):** `redis-cache` (`allkeys-lfu`, sin persistencia) + `RedisCacheConfig` +
-    `CacheSpec` con `platform-stats` (5m ± 10 %) y `categories` (30m ± 10 %, eviction por clave exacta al crear).
-  - **Alcance restante opcional:** catálogos de tags (`service-feedback-tags`, `client-feedback-tags`) y
-    geocodificación (**M39**) se pueden conectar en minutos declarando un `CacheSpec` adicional cuando el tráfico lo justifique.
+  - **Ya implementado (Fase 6 + 6.2):** `redis-cache` (`allkeys-lfu`, sin persistencia) + `RedisCacheConfig`
+    (con circuit breaker independiente `redis-cache`, F6-19) + `CacheSpec` cubriendo `platform-stats` (5m),
+    `categories` (30m), `service-feedback-tags` / `client-feedback-tags` (60m), `geocoding` (24h con clave
+    SHA-256 sin PII + negative caching, cierra parte de **M39**) y `offerer-summary` (3m + evict al editar perfil).
+  - **Estado:** **M34 CERRADO** (futuros cachés se conectan declarando un nuevo bean `CacheSpec`).
 - **M35 — Prevención de doble reserva / motor de agenda**: verificar y, si falta, implementar detección
   de conflicto de horario del oferente (anti-doble-booking, buffers, zona horaria). **Posible gap de
   corrección — verificar en código.**

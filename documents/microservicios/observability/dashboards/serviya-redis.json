@@ -77,7 +77,7 @@
     },
     {
       "id": 4,
-      "title": "Circuit Breaker redis-coord (OPEN = 1)",
+      "title": "Circuit Breakers Redis (OPEN = 1)",
       "type": "stat",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
@@ -92,7 +92,7 @@
       },
       "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
       "targets": [
-        { "refId": "A", "expr": "resilience4j_circuitbreaker_state{name=\"redis-coord\",state=\"open\"}", "legendFormat": "{{service}}" }
+        { "refId": "A", "expr": "resilience4j_circuitbreaker_state{name=~\"redis-coord|redis-cache\",state=\"open\"}", "legendFormat": "{{name}} ({{service}})" }
       ]
     },
     {
