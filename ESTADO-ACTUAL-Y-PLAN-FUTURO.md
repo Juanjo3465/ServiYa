@@ -921,13 +921,22 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
   > reales); idempotencia adecuada por servicio (serviya kernel `@Idempotent`; chat vía `clientMessageId`; notif
   > consumidor idempotente); error 4.4/Problem Details reconciliado (ver arriba). **Gaps M27 arreglados en el
   > gateway** (detallados en M27): allowlist del `verify-email` público + cuotas por IP de los nuevos paths de
-  > auth. **HALLAZGO ABIERTO (equipo de chat):** `ConversationEntity`/`ParticipantEntity`/`UserDirectoryEntity`
-  > **no llevan `@Version`** pese a tener estado mutable concurrente (`last_read_seq`, `context_status`,
-  > `archived_at`, `display_name`…), contra la convención **B16**. `MessageEntity` queda **exento** (append-only,
-  > todo `updatable=false`). No se modificó: es servicio de otro equipo y exige columna `version` en su `V1`
-  > (o nueva migración) + `@Version` en 3 entidades → **decidir con el equipo de chat**. Pendiente futuro ya
-  > registrado: cuando `identity-service` asuma la emisión de tokens, portar `@StrongPassword` + verificación de
-  > correo + claim `email_verified`.
+  > auth. **chat `@Version` — ANALIZADO A FONDO 2026-12-14: NO es deuda (retractado el hallazgo inicial).**
+  > El `grep @Version=0` era superficial. Al trazar TODAS las rutas de mutación, el chat protege su estado
+  > concurrente con mecanismos **válidos y, para sus patrones de acceso, preferibles** al bloqueo optimista:
+  > (1) `ConversationEntity` (status/context_status/last_seq) sólo muta en `ApplyRequestStatusService` vía
+  > `findByRequestIdForUpdate` = **SELECT … FOR UPDATE (bloqueo pesimista)** antes de mutar en la misma
+  > transacción; la creación usa **UNIQUE + `ConversationAlreadyExistsException`**. (2) `ParticipantEntity`
+  > (`last_read_seq`) sólo se actualiza con `advanceReadPointer` = **UPDATE condicional monótono**
+  > (`… and lastReadSeq < :seq`), atómico y sin read-modify-write (un bulk `@Modifying` **ignora `@Version`**
+  > de todos modos). (3) `UserDirectoryEntity` es una **proyección event-sourced** (upsert last-writer-wins
+  > alimentada por `USER_REGISTERED/UPDATED`); `@Version` no es la herramienta (lo sería el guardado por
+  > `occurredAt`). `MessageEntity` es append-only. **Conclusión:** añadir `@Version` sería redundante y
+  > potencialmente contraproducente (mezcla con el lock pesimista; drift en bulk updates) y exigiría cambiar
+  > el esquema de otro equipo sin beneficio → **NO se añade**. La convención **B16** se cumple en espíritu
+  > (estado concurrente controlado) mediante otro mecanismo. Pendiente futuro ya registrado: cuando
+  > `identity-service` asuma la emisión de tokens, portar `@StrongPassword` + verificación de correo + claim
+  > `email_verified`.
 
 - **M43 — Endurecimiento de la sesión/refresh contra robo de cookie (mejora futura).** La cookie de refresh
   ya es `HttpOnly; SameSite=Strict; Secure(prod); Path=/api/v1/auth` + rotación + detección de reuso
