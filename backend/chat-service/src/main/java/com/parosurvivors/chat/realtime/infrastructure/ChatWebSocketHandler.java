@@ -123,7 +123,7 @@ class ChatWebSocketHandler extends TextWebSocketHandler {
         } catch (RuntimeException e) {
             // Nunca se registra el contenido del frame (RNF-CHAT-13).
             log.error("Error procesando un frame de WebSocket del usuario {}", userId, e);
-            error(out, frameId, "CHAT_INTERNAL_ERROR", "Error interno");
+            error(out, frameId, "INTERNAL_ERROR", "Error interno");
         } finally {
             MDC.remove("correlationId");
         }

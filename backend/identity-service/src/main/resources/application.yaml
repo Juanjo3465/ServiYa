@@ -30,10 +30,9 @@ server:
   forward-headers-strategy: native
 
 logging:
-  # Correlation-id (X-Request-Id) en cada línea de log (T6.4), como los demás servicios servlet. El filtro
-  # MDC se añade cuando identity reciba tráfico propio (Slice 1+).
+  # Correlation-id (X-Request-Id) en cada línea de log (T6.4 / M42), clave MDC unificada `correlationId`.
   pattern:
-    level: "%5p [%X{requestId:-}]"
+    level: "%5p [%X{correlationId:-}]"
 
 management:
   # Puerto de gestión SEPARADO y NO publicado al host (como monolito/notif): /prometheus solo alcanzable por

@@ -118,9 +118,12 @@ serviya:
       issuer: ${JWT_ISSUER:https://auth.serviya.local}
       audience: ${JWT_AUDIENCE:marketplace-api}
 
-# Logs estructurados (RNF-CHAT-17). Vacío = formato de texto (desarrollo); LOG_STRUCTURED_FORMAT=ecs → JSON con el
-# correlationId del MDC. El contenido de los mensajes NUNCA se registra (RNF-CHAT-13).
+# Logs estructurados (RNF-CHAT-17) + clave MDC unificada `correlationId` (M42). Vacío = formato de texto
+# (desarrollo, con correlationId en el patrón); LOG_STRUCTURED_FORMAT=ecs → JSON con correlationId del MDC.
+# El contenido de los mensajes NUNCA se registra (RNF-CHAT-13).
 logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"
   structured:
     format:
       console: ${LOG_STRUCTURED_FORMAT:}
