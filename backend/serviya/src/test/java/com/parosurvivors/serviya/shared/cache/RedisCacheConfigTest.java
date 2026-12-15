@@ -236,7 +236,8 @@ class RedisCacheConfigTest {
     static class SampleCachedService {
         private final AtomicInteger calls = new AtomicInteger();
 
-        @Cacheable(cacheNames = "platform-stats", key = "'summary'")
+        // Replica exactamente la anotación de PlatformStatsService (sin sync=true, F6-16)
+        @Cacheable(cacheNames = CacheNames.PLATFORM_STATS, key = "'" + CacheNames.PLATFORM_STATS_KEY + "'")
         public PlatformStatsResponse loadStats() {
             calls.incrementAndGet();
             return new PlatformStatsResponse(10L, 20L, 4.9, 5L);

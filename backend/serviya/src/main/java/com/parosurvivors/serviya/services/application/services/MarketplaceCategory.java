@@ -47,7 +47,7 @@ public class MarketplaceCategory implements MarketplaceCategoryPort {
     }
 
     @Override
-    @Cacheable(cacheNames = CacheNames.CATEGORIES, key = "'" + CacheNames.CATEGORIES_KEY + "'", sync = true)
+    @Cacheable(cacheNames = CacheNames.CATEGORIES, key = "'" + CacheNames.CATEGORIES_KEY + "'")
     public List<Category> getAll() {
         return persistencePort.findAll().stream()
                 .collect(Collectors.toList());

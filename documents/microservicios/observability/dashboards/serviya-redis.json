@@ -207,24 +207,43 @@
     },
     {
       "id": 12,
-      "title": "Estado redis-cache (UP/DOWN) y memoria LFU",
-      "type": "timeseries",
+      "title": "Estado redis-cache (UP/DOWN)",
+      "type": "stat",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 37 },
-      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 37 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
       "targets": [
-        { "refId": "A", "expr": "redis_memory_used_bytes{job=\"redis-cache\"}", "legendFormat": "used_memory" },
-        { "refId": "B", "expr": "redis_memory_max_bytes{job=\"redis-cache\"}", "legendFormat": "maxmemory" },
-        { "refId": "C", "expr": "redis_up{job=\"redis-cache\"}", "legendFormat": "redis_up (0/1)" }
+        { "refId": "A", "expr": "redis_up{job=\"redis-cache\"}", "legendFormat": "redis-cache" }
       ]
     },
     {
       "id": 13,
+      "title": "Memoria redis-cache (used vs maxmemory, LFU)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 37 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "redis_memory_used_bytes{job=\"redis-cache\"}", "legendFormat": "used_memory" },
+        { "refId": "B", "expr": "redis_memory_max_bytes{job=\"redis-cache\"}", "legendFormat": "maxmemory" }
+      ]
+    },
+    {
+      "id": 14,
       "title": "redis-cache — Evictions LFU y errores de caché en app",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 37 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 45 },
       "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
       "targets": [
@@ -233,11 +252,11 @@
       ]
     },
     {
-      "id": 14,
+      "id": 15,
       "title": "Spring Cache — Hits vs Misses por caché (rate/s)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 37 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 45 },
       "fieldConfig": { "defaults": { "unit": "ops", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
       "targets": [

@@ -15,9 +15,11 @@ import org.springframework.stereotype.Component;
  * Read model de estadisticas de la plataforma. Compone datos publicos de users/requests/feedback/
  * services sin tocar sus repositorios, tablas ni dominio.
  *
- * <p>Caché (Fase 6): {@code sync = true} mitiga stampede intra-JVM (F6-08). Las excepciones NO se
- * capturan aquí para evitar cache poisoning del fallback (0, 0, 0.0, 0) en {@code redis-cache} (F6-03);
- * el fallback degradado lo aplica {@code StatisticsController}.</p>
+ * <p>Caché (Fase 6): NO usa {@code sync = true} porque en Spring Cache {@code sync = true} invoca
+ * {@code Cache.get(key, Callable)} saltándose el {@code CacheErrorHandler} y propagaría errores si
+ * {@code redis-cache} cae (F6-16). Las excepciones de BD NO se capturan aquí para evitar cache
+ * poisoning del fallback (0, 0, 0.0, 0) en {@code redis-cache} (F6-03); el fallback degradado lo
+ * aplica {@code StatisticsController}.</p>
  */
 @Component
 @RequiredArgsConstructor
@@ -30,7 +32,7 @@ public class PlatformStatsService {
     private final FeedbackQueryApi feedbackQueryApi;
     private final ServiceQueryApi serviceQueryApi;
 
-    @Cacheable(cacheNames = CacheNames.PLATFORM_STATS, key = "'" + CacheNames.PLATFORM_STATS_KEY + "'", sync = true)
+    @Cacheable(cacheNames = CacheNames.PLATFORM_STATS, key = "'" + CacheNames.PLATFORM_STATS_KEY + "'")
     public PlatformStatsResponse getPlatformStats() {
         long activeOfferers = userQueryApi.findUserIdsByRole(Roles.OFFERER).size();
         long completedServices = requestQueryApi.countByStatus("COMPLETED");
