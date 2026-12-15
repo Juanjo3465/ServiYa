@@ -134,12 +134,12 @@ respecting the conventions of §3 but without deploying yet what is not used:
 | Deferred | To which phase | Note |
 |---|---|---|
 | ~~`redis-cache` instance (container)~~ | ✅ Phase 6 (2026-12-14) | **DONE.** `redis-cache` (`allkeys-lfu`, no persistence, `tmpfs /data`) + `cache.conf` + `users.cache.acl.tpl` + `redis-cache-exporter` |
-| ~~Distributed rate limiting (debt #6 / M13)~~ | ✅ Phase 3 (2026-10-11) | **DONE.** `RateLimiter` on `redis-coord` (2 Lua algorithms); Bucket4j removed. Minor pending: annotate `@RateLimit` on search/report-create/account-security (policies already defined) |
+| ~~Distributed rate limiting (debt #6 / M13)~~ | ✅ Phase 3 (2026-10-11) | **DONE.** `RateLimiter` on `redis-coord` (2 Lua algorithms); Bucket4j removed; `@RateLimit` annotated on all target policies (incl. `search`, `report-create`, `account-security` in `4c9ce35`) |
 | ~~Resilience (timeouts, circuit breaker, failure modes)~~ | ✅ Phase 4 (2026-10-11) | **DONE.** Resilience4j `redis-coord` breaker + differentiated timeouts (`300ms` hot / `2s` lock) |
-| ~~Observability (Micrometer/Prometheus/Grafana/`redis_exporter`)~~ | ✅ Phase 5 (2026-12-14) | **DONE (D-18).** `redis-exporter` (`monitor` ACL) + Prometheus scrape + 7 Redis alert rules (`serviya-redis`) + Grafana dashboard (`serviya-redis.json`) + `redis.lock.held` timer |
-| ~~Cache (M34) + JSON serialization~~ | ✅ Phase 6 (2026-12-14) | **DONE (D-10 / D-12 / D-13).** `RedisCacheConfig` + typed JSON (no `@class`) + ±10 % TTL jitter + `SCAN` + `CacheErrorHandler` + `platform-stats`/`categories` caches (future caches like M34/M39 plug in via `CacheSpec` beans) |
+| ~~Observability (Micrometer/Prometheus/Grafana/`redis_exporter`)~~ | ✅ Phase 5 (2026-12-14) | **DONE (D-18 / ADR-005).** `redis-exporter` + `redis-cache-exporter` (`monitor` ACL) + Prometheus scrape + 9 Redis alert rules (`serviya-redis`) + Grafana dashboard (`serviya-redis.json`) + `redis.lock.held`/`acquire` timers |
+| ~~Cache (M34) + JSON serialization~~ | ✅ Phase 6 (2026-12-14) | **DONE (D-10 / D-12 / D-13).** `RedisCacheConfig` + typed JSON (no `@class`) + ±10 % TTL jitter + `SCAN` + `GracefulCacheErrorHandler` + `platform-stats`/`categories` caches (future caches plug in via `CacheSpec`) |
 | TLS, prod secret manager, backups, host tuning, runbooks | Phase 7 | D-14 / D-15 |
-| Actuator on a separate management port (not published to the host) | Phase 7 | Today health runs on the public 8080; in Phase 1 `show-details: when_authorized` was already set in the `redis` group to avoid leaking details. Prod: own `management.server.port` + no `ports:` in compose |
+| ~~Actuator on a separate management port (not published to the host)~~ | ✅ Phase 5 (2026-10-11) | **DONE.** Served on internal `management.server.port=9090` (not published in compose); health group `redis` uses `show-details: when_authorized` |
 | High availability (Sentinel/Cluster/managed) | Phase 8 | D-16 / D-17 |
 | Multi-language interoperability (clients + contract tests) | Phase 9 | — |
 | Use fencing (`fence:` + `version`/`last_fencing_token` column) in a protected table | When protecting a per-entity critical section | D-05; e.g. debt **B8**. The API already exists since Phase 2 (`tryAcquireFenced` + `lock_acquire_fenced.lua`); the first real use is missing |
@@ -223,8 +223,9 @@ app:
       username: ${REDIS_CACHE_USER}
       password: ${REDIS_CACHE_PASSWORD}
       ssl: ${REDIS_CACHE_SSL:false}
-      timeout: ${REDIS_CACHE_TIMEOUT:1s}
+      timeout: ${REDIS_CACHE_TIMEOUT:300ms}
       connect-timeout: ${REDIS_CACHE_CONNECT_TIMEOUT:2s}
+      key-version: ${REDIS_CACHE_KEY_VERSION:v1}
 ```
 
 **Rules:**
@@ -904,7 +905,8 @@ protected-mode yes
 port 6379
 aclfile /usr/local/etc/redis/users.acl
 
-maxmemory 1400mb              # ≈ 70 % of the container limit (2g)
+# Dev local: 350mb (~68 % of mem_limit 512m). Prod: scale proportionally (e.g. 1400mb for mem_limit 2g).
+maxmemory 350mb
 maxmemory-policy allkeys-lfu
 
 save ""
@@ -962,7 +964,7 @@ chmod 640 "$2"
 # infra/redis/docker-compose.redis.yml
 services:
   redis-coord:
-    image: redis:8.2-alpine          # D-02: pin the exact validated and patched version
+    image: redis:8.2.10-alpine       # D-02: pinned exact patched version (BK-15)
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
       - ./conf/coord.conf:/usr/local/etc/redis/redis.conf:ro
@@ -983,7 +985,7 @@ services:
     # WITHOUT "ports:" — Redis is not exposed outside the backend network
 
   redis-cache:
-    image: redis:8.2-alpine
+    image: redis:8.2.10-alpine       # D-02: pinned exact patched version (BK-15)
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
       - ./conf/cache.conf:/usr/local/etc/redis/redis.conf:ro

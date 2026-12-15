@@ -88,8 +88,10 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 
 | Key pattern | Instance | Type | TTL | Owner / Invalidation | Version |
 |---|---|---|---|---|---|
-| `cache:serviya:v1:platform-stats::summary` | cache | string (JSON) | 5 min ± 10 % | `statistics` (`PlatformStatsService.getPlatformStats`) — TTL + `@CacheEvict(allEntries=true)` on category creation | v1 |
-| `cache:serviya:v1:categories::all` | cache | string (JSON) | 30 min ± 10 % | `services` (`MarketplaceCategory.getAll`) — `@CacheEvict(allEntries=true)` on `MarketplaceCategory.create` | v1 |
+| `cache:serviya:v1:platform-stats::summary` | cache | string (JSON) | 5 min ± 10 % | `statistics` (`PlatformStatsService.getPlatformStats`, `sync=true`) — TTL + exact-key `@CacheEvict(key='summary')` on category creation; fallback `(0,0,0.0,0)` lives in `StatisticsController` (never cached) | v1 |
+| `cache:serviya:v1:categories::all` | cache | string (JSON) | 30 min ± 10 % | `services` (`MarketplaceCategory.getAll`, `sync=true`) — exact-key `@CacheEvict(key='all')` on `MarketplaceCategory.create` | v1 |
+
+> **Penetration strategy (F6-15):** `disableCachingNullValues()` is enabled globally so transient errors or accidental `null`s are never cached. For future per-ID caches exposed to unauthenticated/unbounded lookups (where cache penetration is a risk), register a dedicated `CacheSpec` with a short TTL (e.g. 30–60 s) and wrap the value in an explicit sentinel/holder DTO (e.g. `CachedLookup<T>(boolean found, T value)`) instead of disabling `disableCachingNullValues()` globally.
 
 ## Planned — `fence:{<entity>}` (fencing, debt B8)
 

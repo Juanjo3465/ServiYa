@@ -6,13 +6,18 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.parosurvivors.serviya.shared.config.AppRedisProperties;
 import com.parosurvivors.serviya.shared.config.RedisCoordConfig;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.health.Health;
@@ -58,6 +63,13 @@ public class RedisCacheConfig implements CachingConfigurer {
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(10);
     private static final double JITTER_RATIO = 0.10;
     private static final int SCAN_BATCH_SIZE = 1000;
+    private static final long WARN_THROTTLE_NANOS = Duration.ofSeconds(30).toNanos();
+
+    private final ObjectProvider<MeterRegistry> meterRegistryProvider;
+
+    public RedisCacheConfig(ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this.meterRegistryProvider = meterRegistryProvider;
+    }
 
     @Bean
     public LettuceConnectionFactory cacheRedisConnectionFactory(
@@ -139,6 +151,8 @@ public class RedisCacheConfig implements CachingConfigurer {
         return RedisCacheManager.builder(writer)
                 .cacheDefaults(defaults)
                 .withInitialCacheConfigurations(perCache)
+                // F6-05: impide crear cachés ad-hoc sin CacheSpec (evita ClassCastException silencioso).
+                .disableCreateOnMissingCache()
                 .enableStatistics()
                 .build();
     }
@@ -162,42 +176,70 @@ public class RedisCacheConfig implements CachingConfigurer {
     }
 
     /**
-     * Degradación segura: si {@code redis-cache} cae o da timeout, se loguea {@code WARN} (sin
-     * exponer el valor cacheado ni secretos) y la operación continúa contra la fuente original.
+     * Degradación segura (F6-06): si {@code redis-cache} cae o da timeout, emite métrica
+     * {@code redis.cache.error{cache,operation}}, loguea {@code WARN} con throttling (máx. 1 cada 30 s
+     * por caché+operación, sin exponer valores ni secretos) y continúa contra la fuente original.
      */
     @Override
     public CacheErrorHandler errorHandler() {
-        return new GracefulCacheErrorHandler();
+        return new GracefulCacheErrorHandler(meterRegistryProvider.getIfAvailable());
     }
 
     static final class GracefulCacheErrorHandler implements CacheErrorHandler {
 
+        private final MeterRegistry meterRegistry;
+        private final ConcurrentHashMap<String, AtomicLong> lastWarnNanos = new ConcurrentHashMap<>();
+
+        GracefulCacheErrorHandler(MeterRegistry meterRegistry) {
+            this.meterRegistry = meterRegistry;
+        }
+
         @Override
         public void handleCacheGetError(RuntimeException exception, Cache cache, Object key) {
-            log.warn("redis-cache GET falló (cache='{}', key='{}'); se consulta la fuente original: {}",
-                    cacheName(cache), key, exception.getMessage());
+            onError("get", cache, key, exception);
         }
 
         @Override
         public void handleCachePutError(RuntimeException exception, Cache cache, Object key, Object value) {
-            log.warn("redis-cache PUT falló (cache='{}', key='{}'); se continúa sin cachear: {}",
-                    cacheName(cache), key, exception.getMessage());
+            onError("put", cache, key, exception);
         }
 
         @Override
         public void handleCacheEvictError(RuntimeException exception, Cache cache, Object key) {
-            log.warn("redis-cache EVICT falló (cache='{}', key='{}'); expirará por TTL: {}",
-                    cacheName(cache), key, exception.getMessage());
+            onError("evict", cache, key, exception);
         }
 
         @Override
         public void handleCacheClearError(RuntimeException exception, Cache cache) {
-            log.warn("redis-cache CLEAR falló (cache='{}'); las entradas expirarán por TTL: {}",
-                    cacheName(cache), exception.getMessage());
+            onError("clear", cache, "*", exception);
         }
 
-        private static String cacheName(Cache cache) {
-            return cache != null ? cache.getName() : "unknown";
+        private void onError(String operation, Cache cache, Object key, RuntimeException exception) {
+            String name = cache != null ? cache.getName() : "unknown";
+            if (meterRegistry != null) {
+                Counter.builder("redis.cache.error")
+                        .tag("cache", name)
+                        .tag("operation", operation)
+                        .register(meterRegistry)
+                        .increment();
+            }
+            if (shouldLogWarn(name + ":" + operation)) {
+                log.warn("redis-cache {} falló (cache='{}', key='{}'); degradando a origen (WARN throttled 30s): {}",
+                        operation.toUpperCase(), name, key, exception.getMessage());
+            } else {
+                log.debug("redis-cache {} falló (cache='{}', key='{}'): {}",
+                        operation.toUpperCase(), name, key, exception.getMessage());
+            }
+        }
+
+        private boolean shouldLogWarn(String bucket) {
+            long now = System.nanoTime();
+            AtomicLong prev = lastWarnNanos.computeIfAbsent(bucket, k -> new AtomicLong(0L));
+            long last = prev.get();
+            if (last == 0L || (now - last) >= WARN_THROTTLE_NANOS) {
+                return prev.compareAndSet(last, now);
+            }
+            return false;
         }
     }
 }

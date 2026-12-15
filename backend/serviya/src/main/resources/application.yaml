@@ -109,7 +109,7 @@ app:
       username: ${REDIS_CACHE_USER:}
       password: ${REDIS_CACHE_PASSWORD:}
       ssl: ${REDIS_CACHE_SSL:false}
-      timeout: ${REDIS_CACHE_TIMEOUT:1s}
+      timeout: ${REDIS_CACHE_TIMEOUT:300ms}
       connect-timeout: ${REDIS_CACHE_CONNECT_TIMEOUT:2s}
       key-version: ${REDIS_CACHE_KEY_VERSION:v1}
   # Rate limiting distribuido (deuda #6 / M13). Políticas en config (no en código) para ajustarlas sin

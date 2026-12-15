@@ -43,7 +43,7 @@ services:
       REDIS_USER: monitor
       REDIS_PASSWORD: ${REDIS_MONITOR_PASSWORD}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9121/metrics"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9121/health"]
       interval: 15s
       timeout: 3s
       retries: 3
@@ -90,7 +90,7 @@ services:
       REDIS_USER: monitor
       REDIS_PASSWORD: ${REDIS_MONITOR_PASSWORD}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9121/metrics"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9121/health"]
       interval: 15s
       timeout: 3s
       retries: 3

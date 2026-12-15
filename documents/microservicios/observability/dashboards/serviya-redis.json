@@ -1,7 +1,7 @@
 {
   "uid": "serviya-redis",
-  "title": "ServiYa — Redis Coord (Fase 5)",
-  "tags": ["serviya", "redis", "fase5"],
+  "title": "ServiYa — Redis Coord & Cache (Fases 5-6)",
+  "tags": ["serviya", "redis", "fase5", "fase6"],
   "timezone": "browser",
   "schemaVersion": 39,
   "version": 1,
@@ -124,7 +124,7 @@
     },
     {
       "id": 7,
-      "title": "Latencia p99 de comandos Redis (s) — Redis 8.2 percentiles",
+      "title": "Latencia p99 de comandos Redis (s) — histograma redis_commands_latencies_usec",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
@@ -133,7 +133,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, max by (cmd) (redis_latency_percentiles_usec{job=\"redis-coord\",quantile=\"0.99\"}) / 1e6)",
+          "expr": "topk(6, histogram_quantile(0.99, sum by (le, cmd) (rate(redis_commands_latencies_usec_bucket{job=\"redis-coord\"}[5m]))) / 1e6)",
           "legendFormat": "p99 {{cmd}}"
         },
         {
@@ -203,6 +203,45 @@
           "expr": "redis_lock_held_seconds_max",
           "legendFormat": "máx {{resource}}"
         }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Estado redis-cache (UP/DOWN) y memoria LFU",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 37 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "redis_memory_used_bytes{job=\"redis-cache\"}", "legendFormat": "used_memory" },
+        { "refId": "B", "expr": "redis_memory_max_bytes{job=\"redis-cache\"}", "legendFormat": "maxmemory" },
+        { "refId": "C", "expr": "redis_up{job=\"redis-cache\"}", "legendFormat": "redis_up (0/1)" }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "redis-cache — Evictions LFU y errores de caché en app",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 37 },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "rate(redis_evicted_keys_total{job=\"redis-cache\"}[5m])", "legendFormat": "evictions/s (LFU)" },
+        { "refId": "B", "expr": "sum by (cache, operation) (rate(redis_cache_error_total[5m]))", "legendFormat": "app error {{cache}} ({{operation}})" }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Spring Cache — Hits vs Misses por caché (rate/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 37 },
+      "fieldConfig": { "defaults": { "unit": "ops", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (cache, result) (rate(cache_gets_total[5m]))", "legendFormat": "{{cache}} ({{result}})" }
       ]
     }
   ]

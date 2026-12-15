@@ -825,12 +825,15 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 
 **6.5.b — Comportamiento y diseño**
 - **M33 — Problem Details (RFC 9457)** como cuerpo de error estándar (ya citado en el doc de diseño).
-- **M34 — Caché** de datos casi-estáticos (categorías, catálogos de tags, lecturas de métricas);
-  `@Cacheable` y Redis en microservicios. **Candidato prioritario**: la validación `isActive` del
-  usuario que hace `JwtAuthenticationFilter.isActiveUser()` en **cada petición autenticada**
-  (`userReadPort.findById`) — un `SELECT` a MySQL por request que con 2+ instancias se multiplica.
-  Cachear con TTL corto + invalidación al banear/eliminar (evita que `identity` sea cuello de botella
-  síncrono; alinea con la nota de "autenticación distribuida" en §7).
+- **M34 — Caché** de datos casi-estáticos (**PARCIAL-CERRADO en Fase 6 Redis, 2026-12-14**):
+  - **Nota de evolución (rama `api-gateway`):** el candidato original más crítico (`JwtAuthenticationFilter.isActiveUser()`
+    y revalidación de roles contra MySQL por request) **dejó de aplicar en esta arquitectura** porque la
+    autenticación pasó a JWT ES256 stateless validado por JWKS + umbral `auth:min_iat:{userId}` en `redis-coord`
+    (el gateway revoca sesiones al instante sin consultar MySQL).
+  - **Ya implementado (Fase 6):** `redis-cache` (`allkeys-lfu`, sin persistencia) + `RedisCacheConfig` +
+    `CacheSpec` con `platform-stats` (5m ± 10 %) y `categories` (30m ± 10 %, eviction por clave exacta al crear).
+  - **Alcance restante opcional:** catálogos de tags (`service-feedback-tags`, `client-feedback-tags`) y
+    geocodificación (**M39**) se pueden conectar en minutos declarando un `CacheSpec` adicional cuando el tráfico lo justifique.
 - **M35 — Prevención de doble reserva / motor de agenda**: verificar y, si falta, implementar detección
   de conflicto de horario del oferente (anti-doble-booking, buffers, zona horaria). **Posible gap de
   corrección — verificar en código.**

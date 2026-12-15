@@ -112,10 +112,10 @@ groups:
           summary: "redis-coord rejecting writes (OOM)"
           description: "OOM error(s) detected in redis-coord ({{ $value }}). Locks and rate-limit writes are failing; inspect big keys and memory limit."
 
-      # --- High p99 command latency (> 50ms over 5m using Redis 8.2 native latency percentiles, BK-08) ---
+      # --- High p99 command latency (> 50ms over 5m using redis_exporter command latency histogram, F6-01) ---
       - alert: RedisCoordCommandLatencyHigh
         expr: >
-          max by (cmd) (redis_latency_percentiles_usec{job="redis-coord",quantile="0.99"}) / 1e6 > 0.05
+          histogram_quantile(0.99, sum by (le, cmd) (rate(redis_commands_latencies_usec_bucket{job="redis-coord"}[5m]))) / 1e6 > 0.05
         for: 5m
         labels: { severity: warning }
         annotations:
@@ -152,6 +152,15 @@ groups:
         annotations:
           summary: "redis-coord is DOWN or unreachable"
           description: "redis-exporter cannot scrape redis-coord (or exporter itself is down) for >1m. Schedulers are fail-closed and rate limits run in fallback mode."
+
+      # --- Cache instance down (warning: app degrades gracefully to DB via GracefulCacheErrorHandler, F6-10) ---
+      - alert: RedisCacheDown
+        expr: up{job="redis-cache"} == 0 or redis_up{job="redis-cache"} == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-cache is DOWN or unreachable"
+          description: "redis-cache-exporter cannot scrape redis-cache for >1m. App continues serving from DB (slower); inspect redis-cache and redis_cache_error_total."
 
       # --- Lost distributed locks on renew OR release (captures first-ever event on lazy series, BK-02 + BK-04) ---
       - alert: RedisLockLost
