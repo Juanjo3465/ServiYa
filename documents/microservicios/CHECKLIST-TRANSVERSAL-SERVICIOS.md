@@ -20,7 +20,7 @@ de decisiones transversales (auth, errores, correlación, métricas, CI).
 
 | Servicio | ES256/JWKS | Error + `code` estándar | MDC `correlationId` | `/prometheus` `:9090` | Flyway/`validate` | En CI |
 |---|---|---|---|---|---|---|
-| `serviya` (monolito) | RS puro (sin `JWT_PRIVATE_KEY`) | 4.4 (`BUSINESS_RULE` 422) | `correlationId` | Sí (`:9090`) | Sí (V1–V5) | Sí |
+| `serviya` (monolito) | RS puro vía JWKS (`withJwkSetUri`, sin `JWT_PRIVATE_KEY` ni `jjwt` en runtime) | 4.4 (`BUSINESS_RULE` 422) | `correlationId` | Sí (`:9090`) | Sí (V1–V5) | Sí |
 | `api-gateway` | Sí (JWKS + `min_iat`) | 4.4 (`GatewayErrorWriter`) | `X-Request-Id` (WebFlux) | Sí (`:9090`) | N/A | Sí |
 | `notifications-service` | Sí | 4.4 | `correlationId` | Sí (`:9090`) | Sí | Sí |
 | `chat-service` | Sí | RFC 9457 (`RATE_LIMITED`, `BAD_REQUEST`, `INTERNAL_ERROR` alineados) | `correlationId` | Sí (`:9090`) | Sí | Sí |

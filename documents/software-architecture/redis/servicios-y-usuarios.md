@@ -24,7 +24,7 @@ nor keys (its retry is coordinated with `SKIP LOCKED` in its own DB); it only do
 | `admin` | Human emergency operation | `~*` | `+@all`; only from a bastion; audited |
 | `healthcheck` | Container healthcheck | — | `+ping` only |
 | `monitor` | `redis_exporter` (Phase 5) | `~*` | Read-only + `INFO`/`SLOWLOG`/`LATENCY`/... |
-| `svc-serviya-coord` | The backend: locks (Phase 2) + rate limit (Phase 3) + `min_iat` write (until Phase 8A Slice 2) | `~lock:*` `~fence:*` `~rl:*` `~auth:min_iat:*` | R/W + scripting; `-@dangerous` |
+| `svc-serviya-coord` | The backend monolith: locks (Phase 2) + domain rate limiting (Phase 3). `~auth:min_iat:*` removed in Phase 8A Slice 4 (S4-03; owned exclusively by `svc-identity-coord`) | `~lock:*` `~fence:*` `~rl:*` | R/W + scripting; `-@dangerous` |
 | `svc-identity-coord` *(Phase 8A Slice 2)* | `identity-service`: `min_iat` writes (revocation) + cleanup scheduler locks + auth/email rate limiting (dedicated ACL user, never shares `svc-serviya-coord`) | `~lock:*` `~fence:*` `~rl:*` `~auth:min_iat:*` | R/W + scripting (same allowlist as `svc-serviya-coord`); `-@dangerous` |
 | `svc-gateway-coord` *(Phase 4)* | The gateway: reads `min_iat` (revocation) + rate limiting on `rl:*` — global token-bucket ceiling **and** per-IP auth quotas in a sliding window (ported from the monolith, T4.9) | `~auth:min_iat:*` `~rl:*` | `+@connection +ping +get +hmget +hset +pexpire +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script\|load +script\|exists` (no `lock:*`) |
 | `svc-notifications-coord` | `notifications-service`: availability probing (degraded mode D-07/1a) | none (`resetkeys`) | `+@connection +ping` only |

@@ -7,8 +7,9 @@ user healthcheck on #${HEALTHCHECK_HASH} +ping
 user monitor on #${MONITOR_HASH} ~* +@connection +ping +info +client|list +slowlog +latency +config|get +memory|usage +scan +type +ttl +pttl +strlen
 # notifications-service: SOLO comprueba que redis-coord responde (modo degradado D-07/1a). Sin acceso a claves.
 user svc-notifications-coord on #${SVC_NOTIFICATIONS_COORD_HASH} resetkeys resetchannels +@connection +ping
-# ~auth:min_iat:* lo escribe el monolito hasta Fase 8A Slice 2; desde Slice 2 pasa a identity-service (svc-identity-coord).
-user svc-serviya-coord on #${SVC_SERVIYA_COORD_HASH} ~lock:* ~fence:* ~rl:* ~auth:min_iat:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists
+# serviya (monolito): locks y rate limiting de dominio (~lock:*, ~fence:*, ~rl:*).
+# ~auth:min_iat:* retirado en Fase 8A Slice 4 (S4-03): solo identity-service escribe min_iat.
+user svc-serviya-coord on #${SVC_SERVIYA_COORD_HASH} ~lock:* ~fence:* ~rl:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists
 # identity-service (Fase 8A Slice 2, I8A-07): usuario ACL dedicado (no comparte svc-serviya-coord).
 # Escribe ~auth:min_iat:*, opera locks de schedulers (~lock:*, ~fence:*) y cuotas de auth/email (~rl:*).
 user svc-identity-coord on #${SVC_IDENTITY_COORD_HASH} ~lock:* ~fence:* ~rl:* ~auth:min_iat:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists

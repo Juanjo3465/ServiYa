@@ -34,7 +34,7 @@ import java.util.List;
  * El bug original era que {@code deleteSlot/activateSlot/deactivateSlot} solo pasaban el
  * {@code id} del path, de modo que el servicio no podia comprobar la propiedad.
  */
-@WebMvcTest(OffererAvailabilityController.class)
+@WebMvcTest(controllers = OffererAvailabilityController.class, properties = "INTERNAL_SERVICE_SECRET=test-internal-secret-1234567890")
 @AutoConfigureMockMvc(addFilters = false)
 class OffererAvailabilityControllerIntegrationTest {
 

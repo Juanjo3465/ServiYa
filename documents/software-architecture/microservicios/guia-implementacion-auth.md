@@ -720,13 +720,17 @@ para garantizar que Flyway ya aplicó `V1..V5` antes de `ddl-auto: validate` (I8
   `UserCommandServiceTest`), `serviya` 32/32 (incl. `AdminActionGuardTest`, `ModuleBoundaryTest`, `UserApiFacadeTest`,
   `SecurityAuthorizationTest`).
 - [x] **Slice 4 — monolito resource server puro** (2026-12-15). Desacoplado `config/SecurityConfig` de
-  `users.infrastructure.security.*` mediante `ResourceServerJwtProperties`, `ResourceServerJwtKeys` (solo clave
-  pública ES256, sin `JWT_PRIVATE_KEY`) y `config.JwtAudienceValidator`. Retirados `users/.../JwtKeys`,
-  `JwtAudienceValidator` y `JwtKeysTest`. Añadida regla ArchUnit `securityConfigMustNotDependOnUsersModule` en
-  `ModuleBoundaryTest`. `docker-compose.yml`, `k8s/apps/` y `api-gateway` completamente cableados (con
-  `X-Internal-Secret` en `/internal/**` y `/internal/** → denyAll()` en el gateway). Verificado: `identity-service`
-  42/42 (incl. Testcontainers `redis:8.2.10-alpine` con ACL `svc-identity-coord` + SCC `JwksTest` & `AuthTest`),
-  `api-gateway` 124/124 + stub-runner 1/1, `serviya` 38/38 (incl. ArchUnit 10/10).
+  `users.infrastructure.security.*` y migrado `jwtDecoder()` a `NimbusJwtDecoder.withJwkSetUri(jwksUri)` (S4-02,
+  soporta rotación P1.2 sin redeploy, idéntico a gateway/notif/chat) con `clockSkew` configurable (`JWT_CLOCK_SKEW`,
+  S4-04). Retirados `env_file: .env.example` / `JWT_PRIVATE_KEY` / `JWT_REFRESH_*` / `JWT_REVOCATION_CLOCK_SKEW`
+  del servicio `backend` en `docker-compose.yml` (S4-01), movido `jjwt-{api,impl,jackson}` a `<scope>test</scope>`
+  en `backend/serviya/pom.xml`, retirado código muerto de emisión/revocación (`JwtProperties`,
+  `RedisTokenRevocationAdapter`, `SessionRevocationService`, `UserAuthenticationService`, `UserDeletionService`,
+  `UserCreationService`, `UserService`) y retirado `~auth:min_iat:*` de `svc-serviya-coord` en
+  `users.coord.acl.tpl` y `servicios-y-usuarios.md` (S4-03). Añadida regla ArchUnit
+  `securityConfigMustNotDependOnUsersModule` en `ModuleBoundaryTest`. `docker-compose.yml`, `k8s/apps/` y
+  `api-gateway` completamente cableados (con `X-Internal-Secret` en `/internal/**` y `/internal/** → denyAll()`
+  en el gateway).
 
 **Lo que NO hace 8A (queda para 8B = la Fase 8 "clásica" de abajo):** BD propia de identidad, quitar FKs,
 réplica de lectura por eventos, outbox de eventos de identidad, migración de datos y los bloqueantes P8.1–P8.8.

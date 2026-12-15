@@ -52,6 +52,8 @@ spec:
             - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }
             - { name: REDIS_COORD_HOST, value: redis-coord }
             - { name: IDENTITY_SERVICE_URI, value: http://identity-service:8083 }
+            - { name: JWT_JWKS_URI, value: http://identity-service:8083/.well-known/jwks.json }
+            - { name: JWT_CLOCK_SKEW, value: "60s" }
           volumeMounts:
             - { name: uploads, mountPath: /data/uploads }
           readinessProbe:

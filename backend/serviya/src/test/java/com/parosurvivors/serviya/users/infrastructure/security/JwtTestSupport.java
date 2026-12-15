@@ -3,7 +3,6 @@ package com.parosurvivors.serviya.users.infrastructure.security;
 import java.security.KeyFactory;
 import java.security.interfaces.ECPrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
-import java.time.Duration;
 import java.util.Base64;
 
 /**
@@ -22,17 +21,6 @@ public final class JwtTestSupport {
     public static final String AUDIENCE = "marketplace-api";
 
     private JwtTestSupport() {}
-
-    public static JwtProperties properties() {
-        JwtProperties p = new JwtProperties();
-        p.setPublicKey(PUBLIC_KEY);
-        p.setKeyId(KEY_ID);
-        p.setIssuer(ISSUER);
-        p.setAudience(AUDIENCE);
-        p.setAccessTtl(Duration.ofMinutes(15));
-        p.setTyp("at+jwt");
-        return p;
-    }
 
     public static ECPrivateKey testPrivateKey() {
         try {
