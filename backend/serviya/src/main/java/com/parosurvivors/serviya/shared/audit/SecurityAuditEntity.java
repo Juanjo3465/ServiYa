@@ -14,11 +14,13 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** Fila de la tabla {@code security_audit} (T6.1). El esquema lo crea {@code ddl-auto: update}. */
+/** Fila de la tabla {@code security_audit} (T6.1 + M28, migraciones V1 + V5). */
 @Entity
 @Table(name = "security_audit", indexes = {
         @Index(name = "idx_security_audit_user", columnList = "user_id"),
-        @Index(name = "idx_security_audit_type_time", columnList = "event_type, occurred_at")
+        @Index(name = "idx_security_audit_type_time", columnList = "event_type, occurred_at"),
+        @Index(name = "idx_security_audit_actor", columnList = "actor_id, occurred_at"),
+        @Index(name = "idx_security_audit_target", columnList = "target_type, target_id")
 })
 @Getter
 @Setter
@@ -35,6 +37,15 @@ public class SecurityAuditEntity {
 
     @Column(name = "user_id")
     private Long userId;
+
+    @Column(name = "actor_id")
+    private Long actorId;
+
+    @Column(name = "target_type", length = 40)
+    private String targetType;
+
+    @Column(name = "target_id")
+    private Long targetId;
 
     @Column(nullable = false)
     private boolean success;

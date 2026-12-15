@@ -31,13 +31,13 @@ class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
             MissingServletRequestParameterException.class})
     ResponseEntity<Map<String, Object>> badRequest(Exception ex) {
-        return ProblemResponses.problem(HttpStatus.BAD_REQUEST, "CHAT_BAD_REQUEST", "Solicitud inválida");
+        return ProblemResponses.problem(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Solicitud inválida");
     }
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> unexpected(Exception ex) {
         // Nunca se devuelve ni se registra el contenido de la petición (RNF-CHAT-13): solo el tipo y el mensaje.
         log.error("Error no controlado", ex);
-        return ProblemResponses.problem(HttpStatus.INTERNAL_SERVER_ERROR, "CHAT_INTERNAL_ERROR", "Error interno");
+        return ProblemResponses.problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Error interno");
     }
 }

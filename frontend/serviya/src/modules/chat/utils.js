@@ -72,6 +72,7 @@ export function formatListTime(iso) {
 export function chatErrorMessage(error) {
     if (error?.status === 401) return 'El chat no está disponible en este momento.';
     switch (error?.code) {
+        case 'RATE_LIMITED':
         case 'CHAT_RATE_LIMITED':
             return 'Estás enviando mensajes muy rápido. Espera unos segundos.';
         case 'CHAT_CONVERSATION_READ_ONLY':

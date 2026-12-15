@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 
 import java.util.List;
@@ -25,7 +26,7 @@ public interface OffererAvailabilityApi {
     @Operation(summary = "Reemplazar el horario general completo (PUT)",
             description = "Borra e inserta de forma atomica el calendario. RF-072.")
     @ApiResponse(responseCode = "204", description = "Horario guardado")
-    ResponseEntity<Void> setSchedule(List<AvailabilitySlotForm> slots);
+    ResponseEntity<Void> setSchedule(@Valid List<AvailabilitySlotForm> slots);
 
     @Operation(summary = "Eliminar una franja horaria", description = "Verifica propiedad. RF-072.")
     @ApiResponse(responseCode = "204", description = "Franja eliminada")

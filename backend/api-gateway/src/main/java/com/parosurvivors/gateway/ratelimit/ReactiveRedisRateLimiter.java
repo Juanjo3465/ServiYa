@@ -106,7 +106,8 @@ public class ReactiveRedisRateLimiter {
                 .transformDeferred(CircuitBreakerOperator.of(breaker))
                 .map(result -> toDecision(policy, result, capacity))
                 .onErrorResume(ex -> {
-                    count(policy, ex instanceof CallNotPermittedException ? "breaker-open" : "error");
+                    // BK-07: homologado con §3.5 (error_open / error_closed) para distinguir fallo abierto vs cerrado.
+                    count(policy, failOpen ? "error_open" : "error_closed");
                     log.warn("Rate limit '{}' sin redis-coord ({}); fail-{}", policy,
                             ex.getClass().getSimpleName(), failOpen ? "open" : "closed");
                     return Mono.just(failOpen

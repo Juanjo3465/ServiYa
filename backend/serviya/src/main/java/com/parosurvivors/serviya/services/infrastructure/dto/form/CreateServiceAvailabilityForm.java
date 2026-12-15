@@ -3,6 +3,8 @@ package com.parosurvivors.serviya.services.infrastructure.dto.form;
 import java.time.LocalTime;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 /**
@@ -11,7 +13,7 @@ import jakarta.validation.constraints.NotNull;
  */
 @Schema(description = "Datos para crear la disponibilidad de un servicio")
 public record CreateServiceAvailabilityForm (
-    @NotNull Integer weekDay,
+    @NotNull @Min(0) @Max(6) Integer weekDay,
     @NotNull LocalTime startTime,
     @NotNull LocalTime endTime,
     @Schema(description = "Si se omite, la franja se crea ACTIVA") Boolean isActive

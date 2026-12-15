@@ -5,6 +5,7 @@ import com.parosurvivors.chat.shared.domain.DomainException;
 public class RateLimitExceededException extends DomainException {
 
     public RateLimitExceededException() {
-        super("CHAT_RATE_LIMITED", "Estás enviando mensajes demasiado rápido");
+        // M42: código transversal alineado con gateway/monolito (RATE_LIMITED).
+        super("RATE_LIMITED", "Estás enviando mensajes demasiado rápido");
     }
 }

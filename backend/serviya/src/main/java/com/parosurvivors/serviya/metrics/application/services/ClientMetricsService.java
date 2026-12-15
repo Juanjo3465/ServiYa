@@ -7,7 +7,6 @@ import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -53,7 +52,7 @@ public class ClientMetricsService implements ClientMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void applyClientFeedbackSubmitted(Long clientId, Integer rating, boolean hasComment,
             int positiveTags, int negativeTags) {
         ClientMetrics metrics = findOrCreate(clientId);
@@ -73,7 +72,7 @@ public class ClientMetricsService implements ClientMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void applyClientFeedbackReverted(Long clientId, Integer rating, boolean hasComment,
             int positiveTags, int negativeTags) {
         clientMetricsPersistencePort.findByClientId(clientId).ifPresent(metrics -> {
@@ -94,7 +93,7 @@ public class ClientMetricsService implements ClientMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void applyRequestStatusChanged(Long clientId, String newStatus) {
         if (newStatus == null) {
             return;
@@ -115,7 +114,7 @@ public class ClientMetricsService implements ClientMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void incrementRequestsSent(Long clientId) {
         ClientMetrics metrics = findOrCreate(clientId);
         metrics.incrementRequestsSent();

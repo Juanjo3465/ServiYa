@@ -50,6 +50,13 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
+		<!-- Micrometer -> Prometheus (M41(a) / T6.2): expone /actuator/prometheus en el puerto de gestion
+		     (9090, no publicado) para que lo scrapee Prometheus, como monolito/notif/gateway. -->
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<scope>runtime</scope>
+		</dependency>
 
 		<!-- BD propia del servicio, versionada con Flyway (M25: cada servicio versiona su esquema). -->
 		<dependency>
@@ -101,6 +108,14 @@
 		<dependency>
 			<groupId>org.springframework.security</groupId>
 			<artifactId>spring-security-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- MockWebServer: publica un JWKS de prueba para verificar que el resource server (jwtDecoder) acepta
+		     un ES256 valido y rechaza alg!=ES256 / firma invalida (T6.19). -->
+		<dependency>
+			<groupId>com.squareup.okhttp3</groupId>
+			<artifactId>mockwebserver</artifactId>
+			<version>4.12.0</version>
 			<scope>test</scope>
 		</dependency>
 		<!-- Prueba de integracion de punta a punta (MySQL + RabbitMQ reales y efimeros). Se SALTA sin Docker. -->

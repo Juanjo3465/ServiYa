@@ -29,10 +29,13 @@ import com.parosurvivors.serviya.services.api.ServiceCommandApi;
 import com.parosurvivors.serviya.services.api.ServiceQueryApi;
 import com.parosurvivors.serviya.services.api.dto.CategorySnapshot;
 import com.parosurvivors.serviya.services.api.dto.ServiceSnapshot;
+import com.parosurvivors.serviya.shared.audit.AuditEventType;
+import com.parosurvivors.serviya.shared.audit.SecurityAuditServicePort;
 import com.parosurvivors.serviya.shared.contract.PageResult;
 import com.parosurvivors.serviya.shared.contract.Roles;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
+import com.parosurvivors.serviya.shared.security.CurrentUser;
 import com.parosurvivors.serviya.users.api.UserCommandApi;
 import com.parosurvivors.serviya.users.api.UserQueryApi;
 import com.parosurvivors.serviya.users.api.dto.CreateUserAccountCommand;
@@ -77,6 +80,8 @@ public class AdminService implements AdminServicePort {
     private final NotificationCommandApi notificationCommandApi;
     /** B5: anti auto-accion y guard de ultimo admin activo. */
     private final AdminActionGuard adminActionGuard;
+    /** M28: audit log transversal de acciones administrativas. */
+    private final SecurityAuditServicePort auditService;
 
     @Override
     public AdminUserSummaryResult createUserByAdmin(CreateUserByAdminCommand command) {
@@ -88,6 +93,11 @@ public class AdminService implements AdminServicePort {
                 command.documentType(), command.documentNumber(), command.phone(), true,
                 // El alta desde el panel admin no captura direccion; el usuario la agrega luego.
                 null, null, null, null));
+        // M27: las cuentas creadas por un admin son de confianza; su correo queda verificado de entrada
+        // (no se les exige el flujo de verificación por enlace).
+        userCommandApi.markEmailVerified(created.id());
+        auditService.recordAction(AuditEventType.ADMIN_USER_CREATE, currentAdminIdOrNull(),
+                created.id(), "USER", created.id(), "role=" + command.role());
         return new AdminUserSummaryResult(created.id(), created.email(), command.fullName(), null,
                 created.banned(), null, created.createdAt());
     }
@@ -101,6 +111,7 @@ public class AdminService implements AdminServicePort {
         }
         String role = normalizeRole(roleName);
         userCommandApi.assignRole(userId, role);
+        auditService.recordAction(AuditEventType.ROLE_GRANT, adminId, userId, "USER", userId, "role=" + role);
         // Se avisa al usuario de la concesión del rol (canal interno por defecto del modulo).
         notificationCommandApi.notify(new NotificationCommand(
                 userId,
@@ -153,6 +164,7 @@ public class AdminService implements AdminServicePort {
         }
 
         userCommandApi.revokeRole(userId, role);
+        auditService.recordAction(AuditEventType.ROLE_REVOKE, adminId, userId, "USER", userId, "role=" + role);
 
         notificationCommandApi.notify(new NotificationCommand(
                 userId,
@@ -182,6 +194,8 @@ public class AdminService implements AdminServicePort {
         // viven ahi, no se duplican aqui.
         profileCommandApi.patchProfile(new UpdateProfileCommand(
                 userId, command.fullName(), command.phone(), command.photoUrl(), command.description()));
+        auditService.recordAction(AuditEventType.ADMIN_USER_UPDATE, adminId, userId,
+                "USER", userId, summarizeUpdatedFields(command));
     }
 
     @Override
@@ -287,11 +301,13 @@ public class AdminService implements AdminServicePort {
         adminActionGuard.requireNotSelf(adminId, userId);
         adminActionGuard.requireAnotherActiveAdmin(userId);
         userCommandApi.banUser(userId, reason);
+        auditService.recordAction(AuditEventType.BAN, adminId, userId, "USER", userId, reason);
     }
 
     @Override
     public void unbanUser(Long adminId, Long userId) {
         userCommandApi.unbanUser(userId);
+        auditService.recordAction(AuditEventType.UNBAN, adminId, userId, "USER", userId, null);
     }
 
     @Override
@@ -299,6 +315,7 @@ public class AdminService implements AdminServicePort {
         adminActionGuard.requireNotSelf(adminId, userId);
         adminActionGuard.requireAnotherActiveAdmin(userId);
         userCommandApi.deleteUser(userId);
+        auditService.recordAction(AuditEventType.ADMIN_USER_DELETE, adminId, userId, "USER", userId, null);
     }
 
     @Override
@@ -337,6 +354,26 @@ public class AdminService implements AdminServicePort {
     @Override
     public void deleteService(Long serviceId, Long adminId, boolean isAdmin) {
         serviceCommandApi.deleteServiceAsAdmin(serviceId, adminId);
+        auditService.recordAction(AuditEventType.ADMIN_SERVICE_DELETE, adminId, null, "SERVICE", serviceId, null);
+    }
+
+    private static Long currentAdminIdOrNull() {
+        try {
+            return CurrentUser.id();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static String summarizeUpdatedFields(UpdateUserByAdminCommand command) {
+        // Solo nombres de campos modificados, nunca valores PII (correo/teléfono).
+        List<String> fields = new java.util.ArrayList<>();
+        if (command.email() != null) fields.add("email");
+        if (command.fullName() != null) fields.add("fullName");
+        if (command.phone() != null) fields.add("phone");
+        if (command.photoUrl() != null) fields.add("photoUrl");
+        if (command.description() != null) fields.add("description");
+        return "fields=" + String.join(",", fields);
     }
 
     private UserSnapshot requireUser(Long userId) {

@@ -52,6 +52,13 @@ public class UserProfilePersistenceAdapter implements UserProfilePersistencePort
     }
 
     @Override
+    public List<UserProfile> findAll() {
+        return repository.findAll().stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public List<Long> findUserIdsByFullName(String nameFragment) {
         if (nameFragment == null || nameFragment.isBlank()) {
             return List.of();

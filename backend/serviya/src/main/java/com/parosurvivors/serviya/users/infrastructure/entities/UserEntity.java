@@ -47,6 +47,9 @@ public class UserEntity {
     @Column(name = "is_banned", nullable = false)
     private Boolean banned;
 
+    @Column(name = "email_verified", nullable = false)
+    private Boolean emailVerified;
+
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 

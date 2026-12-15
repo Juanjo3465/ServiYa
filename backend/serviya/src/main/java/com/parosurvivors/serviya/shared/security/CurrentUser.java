@@ -45,4 +45,27 @@ public final class CurrentUser {
         return authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
     }
+
+    /**
+     * M27: ¿el correo del usuario autenticado está verificado? Sale del claim {@code email_verified} del
+     * JWT (lo coloca {@code JwtService}). Lo usa el gate de acciones sensibles (verificación de correo).
+     *
+     * <p>Con un principal {@code Long} (tests de slice web, sin Jwt) devuelve {@code true}: esos tests
+     * sintetizan la identidad y no ejercen la verificación de correo. Con un Jwt sin el claim devuelve
+     * {@code false} (fail-closed), igual que un token viejo previo a M27.</p>
+     */
+    public static boolean isEmailVerified() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return false;
+        }
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof Jwt jwt) {
+            return Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified"));
+        }
+        if (principal instanceof Long) {
+            return true; // compat: tests de slice web con principal directo
+        }
+        return false;
+    }
 }

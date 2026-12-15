@@ -12,5 +12,9 @@ import java.util.List;
  */
 public interface TokenProviderPort {
 
-    IssuedToken issue(Long userId, List<RoleName> roles);
+    /**
+     * @param emailVerified M27: viaja como claim {@code email_verified} para que el gate de acciones
+     *        sensibles (verificación de correo) se resuelva en el borde sin consultar la BD.
+     */
+    IssuedToken issue(Long userId, List<RoleName> roles, boolean emailVerified);
 }

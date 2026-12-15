@@ -29,7 +29,7 @@ public final class ProblemResponses {
             case "CHAT_NOT_PARTICIPANT", "CHAT_USER_SUSPENDED" -> HttpStatus.FORBIDDEN;
             case "CHAT_CONVERSATION_NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "CHAT_CONVERSATION_READ_ONLY" -> HttpStatus.CONFLICT;
-            case "CHAT_RATE_LIMITED" -> HttpStatus.TOO_MANY_REQUESTS;
+            case "RATE_LIMITED", "CHAT_RATE_LIMITED" -> HttpStatus.TOO_MANY_REQUESTS;
             case "CHAT_TICKETS_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.BAD_REQUEST; // validaciones: mensaje vacío/largo, paginación, filtros, cursor…
         };

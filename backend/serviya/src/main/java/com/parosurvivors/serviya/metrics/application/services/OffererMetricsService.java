@@ -7,7 +7,6 @@ import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -53,7 +52,7 @@ public class OffererMetricsService implements OffererMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void applyServiceFeedbackSubmitted(Long offererId, Integer rating, boolean hasComment,
             int positiveTags, int negativeTags) {
         OffererMetrics metrics = findOrCreate(offererId);
@@ -73,7 +72,7 @@ public class OffererMetricsService implements OffererMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void applyServiceFeedbackReverted(Long offererId, Integer rating, boolean hasComment,
             int positiveTags, int negativeTags) {
         offererMetricsPersistencePort.findByOffererId(offererId).ifPresent(metrics -> {
@@ -94,7 +93,7 @@ public class OffererMetricsService implements OffererMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void applyRequestStatusChanged(Long offererId, String newStatus) {
         if (newStatus == null) {
             return;
@@ -114,7 +113,7 @@ public class OffererMetricsService implements OffererMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void incrementRequestsReceived(Long offererId) {
         OffererMetrics metrics = findOrCreate(offererId);
         metrics.incrementRequestsReceived();
@@ -122,7 +121,7 @@ public class OffererMetricsService implements OffererMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void incrementRescheduleProposalsSent(Long offererId) {
         OffererMetrics metrics = findOrCreate(offererId);
         metrics.incrementRescheduleProposalsSent();

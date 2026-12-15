@@ -883,6 +883,30 @@ CREATE TABLE notification_outbox (
 );
 
 -- =========================================================
+-- PROCESSED EVENTS (INBOX DE IDEMPOTENCIA)
+-- Registra que (consumer, event_id) ya fue aplicado, para que los listeners de metricas no procesen
+-- dos veces un mismo evento. Hoy los eventos son in-process (entrega unica); el inbox deja los
+-- listeners seguros para cuando esos eventos viajen por un broker at-least-once (M3). El mismo evento
+-- lo consumen varios listeners, por eso la clave incluye el consumer. Se inserta en la misma
+-- transaccion que la escritura de la metrica (EventInbox corre REQUIRES_NEW y el servicio se une).
+-- =========================================================
+
+CREATE TABLE processed_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+    -- Consumidor logico que aplico el evento (p. ej. 'client-metrics', 'offerer-tag-metrics').
+    consumer VARCHAR(80) NOT NULL,
+
+    -- Id de la ocurrencia del evento (UUID generado al publicarlo). Clave de idempotencia.
+    event_id VARCHAR(36) NOT NULL,
+
+    processed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    -- Un consumidor aplica cada evento una sola vez; garantia real ante entregas concurrentes.
+    CONSTRAINT uk_processed_events_consumer_event UNIQUE (consumer, event_id)
+);
+
+-- =========================================================
 -- INITIAL DATA
 -- =========================================================
 

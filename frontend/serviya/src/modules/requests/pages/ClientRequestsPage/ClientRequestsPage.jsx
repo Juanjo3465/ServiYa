@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from 'react-router-dom';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { DashboardLayout, Icon, Modal, ToastContainer, useToast, CLIENT_NAV, reportApi, requestApi, feedbackApi } from '../../../../shared';
 import { ReviewModal } from '../../components/ReviewModal/ReviewModal';
 import { STATUS_MAP, formatDate, timeAgo, getInitials, formatPrice, isTerminal } from '../../utils';
@@ -16,10 +17,7 @@ export function ClientRequestsPage() {
     const navigate = useNavigate();
     const { toasts, showToast } = useToast();
     const [filter, setFilter] = useState(0);
-    const [requests, setRequests] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [currentPage, setCurrentPage] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
+    const [page, setPage] = useState(0);
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [reschedOpen, setReschedOpen] = useState(false);
     const [reportOpen, setReportOpen] = useState(false);
@@ -35,42 +33,90 @@ export function ClientRequestsPage() {
     const [reschedDate, setReschedDate] = useState('');
     const [reschedTime, setReschedTime] = useState('09:00');
 
-    const fetchRequests = (page = 0) => {
-        setLoading(true);
-        const params = { page, size: 10 };
-        const statusKey = FILTERS[filter].key;
-        if (statusKey) {
-            params.statuses = statusKey;
-        }
-        requestApi.getMyClientRequests(params)
-            .then(data => {
-                setRequests(data.content || []);
-                setTotalPages(data.totalPages || 1);
-                setCurrentPage(data.number || 0);
-            })
-            .catch(err => showToast('Error al cargar solicitudes: ' + err.message, 'error'))
-            .finally(() => setLoading(false));
+    // Solicitudes del cliente (M46: React Query; refetch() refresca tras acciones).
+    const requestsQuery = useQuery({
+        queryKey: ['client-requests-list', filter, page],
+        queryFn: () => {
+            const params = { page, size: 10 };
+            if (FILTERS[filter].key) params.statuses = FILTERS[filter].key;
+            return requestApi.getMyClientRequests(params);
+        },
+    });
+    const requests = requestsQuery.data?.content ?? [];
+    const loading = requestsQuery.isPending;
+    const totalPages = requestsQuery.data?.totalPages ?? 1;
+    const currentPage = requestsQuery.data?.number ?? page;
+
+    // M49: las acciones usan useMutation con ACTUALIZACIÓN OPTIMISTA. La caché de la lista cambia al
+    // instante (onMutate) para que el cambio se vea sin esperar el round-trip; se revierte si falla
+    // (onError) y se reconcilia con el servidor al terminar (onSettled → invalidateQueries, que invalida
+    // TODAS las vistas de la lista: filtros + páginas).
+    const queryClient = useQueryClient();
+
+    // Cambia el estado de una solicitud en TODAS las entradas cacheadas de la lista (optimista).
+    const patchCachedStatus = (requestId, status) => {
+        queryClient.setQueriesData({ queryKey: ['client-requests-list'] }, (old) => {
+            if (!old?.content) return old;
+            return { ...old, content: old.content.map((r) => (r.requestId === requestId ? { ...r, status } : r)) };
+        });
     };
+    // Cancela refetches en curso + guarda snapshot (para revertir) y aplica el cambio optimista.
+    const beginOptimistic = async (requestId, status) => {
+        await queryClient.cancelQueries({ queryKey: ['client-requests-list'] });
+        const snapshot = queryClient.getQueriesData({ queryKey: ['client-requests-list'] });
+        patchCachedStatus(requestId, status);
+        return { snapshot };
+    };
+    const rollback = (ctx) => ctx?.snapshot?.forEach(([key, data]) => queryClient.setQueryData(key, data));
+    const reconcile = () => queryClient.invalidateQueries({ queryKey: ['client-requests-list'] });
+
+    const cancelMutation = useMutation({
+        mutationFn: (id) => requestApi.cancelRequest(id),
+        onMutate: (id) => beginOptimistic(id, 'CANCELLED'),
+        onError: (err, _id, ctx) => { rollback(ctx); showToast('Error al cancelar: ' + err.message, 'danger'); },
+        onSuccess: () => {
+            setCancelOpen(false);
+            setCancelTarget(null);
+            showToast('Solicitud cancelada. Oferente notificado', 'success');
+        },
+        onSettled: reconcile,
+    });
+
+    const confirmMutation = useMutation({
+        mutationFn: async ({ requestId, rating, comment }) => {
+            await requestApi.confirmCompletion(requestId);
+            if (rating > 0 || comment) {
+                await feedbackApi.submitServiceFeedback(requestId, { rating: rating || null, comment: comment || null });
+            }
+        },
+        onMutate: ({ requestId }) => beginOptimistic(requestId, 'COMPLETED'),
+        onError: (err, _vars, ctx) => { rollback(ctx); showToast(err.message || 'No se pudo confirmar el servicio', 'danger'); },
+        onSuccess: () => {
+            setConfirmOpen(false);
+            setConfirmTarget(null);
+            showToast('Servicio confirmado y reseña enviada', 'success');
+        },
+        onSettled: reconcile,
+    });
+
+    const rescheduleMutation = useMutation({
+        mutationFn: ({ requestId, newDate }) => requestApi.rescheduleRequest(requestId, { newDate }),
+        onMutate: ({ requestId }) => beginOptimistic(requestId, 'RESCHEDULED'),
+        onError: (err, _vars, ctx) => { rollback(ctx); showToast(err.message || 'No se pudo reprogramar', 'danger'); },
+        onSuccess: () => {
+            setReschedOpen(false);
+            setReschedTarget(null);
+            setReschedDate('');
+            setReschedTime('09:00');
+            showToast('Solicitud reprogramada. Oferente notificado', 'success');
+        },
+        onSettled: reconcile,
+    });
 
     const handleCancel = () => {
         if (!cancelTarget) return;
-        requestApi.cancelRequest(cancelTarget.requestId)
-            .then(() => {
-                setRequests(prev => prev.map(r =>
-                    r.requestId === cancelTarget.requestId
-                        ? { ...r, status: 'CANCELLED' }
-                        : r
-                ));
-                setCancelOpen(false);
-                setCancelTarget(null);
-                showToast('Solicitud cancelada. Oferente notificado', 'success');
-            })
-            .catch(err => showToast('Error al cancelar: ' + err.message, 'danger'));
+        cancelMutation.mutate(cancelTarget.requestId);
     };
-
-    useEffect(() => {
-        fetchRequests(0);
-    }, [filter]);
 
     return (
         <DashboardLayout sections={CLIENT_NAV} avatar="JP">
@@ -81,12 +127,14 @@ export function ClientRequestsPage() {
 
             <div className="filter-chips">
                 {FILTERS.map((f, i) => (
-                    <div key={f.label} className={`chip ${filter === i ? 'active' : ''}`} onClick={() => setFilter(i)}>{f.label}</div>
+                    <div key={f.label} className={`chip ${filter === i ? 'active' : ''}`} onClick={() => { setFilter(i); setPage(0); }}>{f.label}</div>
                 ))}
             </div>
 
             {loading ? (
                 <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--c-soft)' }}>Cargando solicitudes...</div>
+            ) : requestsQuery.isError ? (
+                <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--c-soft)' }}>No se pudieron cargar las solicitudes</div>
             ) : requests.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--c-soft)' }}>
                     <p>No tienes solicitudes activas</p>
@@ -136,7 +184,7 @@ export function ClientRequestsPage() {
                                 <button
                                     key={i}
                                     className={`btn ${currentPage === i ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                                    onClick={() => fetchRequests(i)}
+                                    onClick={() => setPage(i)}
                                 >
                                     {i + 1}
                                 </button>
@@ -154,22 +202,9 @@ export function ClientRequestsPage() {
                 ratingLabel="Calificación"
                 reviewLabel="Reseña"
                 confirmLabel="Confirmar"
-                onConfirm={async ({ rating, comment }) => {
+                onConfirm={({ rating, comment }) => {
                     if (!confirmTarget) return;
-                    try {
-                        await requestApi.confirmCompletion(confirmTarget.requestId);
-                        if (rating > 0 || comment) {
-                            await feedbackApi.submitServiceFeedback(confirmTarget.requestId, { rating: rating || null, comment: comment || null });
-                        }
-                        setRequests(prev => prev.map(r =>
-                            r.requestId === confirmTarget.requestId ? { ...r, status: 'COMPLETED' } : r
-                        ));
-                        setConfirmOpen(false);
-                        setConfirmTarget(null);
-                        showToast('Servicio confirmado y reseña enviada', 'success');
-                    } catch (err) {
-                        showToast(err.message || 'No se pudo confirmar el servicio', 'danger');
-                    }
+                    confirmMutation.mutate({ requestId: confirmTarget.requestId, rating, comment });
                 }}
             />
 
@@ -177,28 +212,12 @@ export function ClientRequestsPage() {
                 <div className="modal-title">Reprogramar solicitud</div>
                 <div className="modal-sub">Elige nueva fecha y hora disponible</div>
                 <div className="input-group"><label className="label">Nueva fecha</label><input className="input" type="date" value={reschedDate} onChange={(e) => setReschedDate(e.target.value)} min={new Date().toISOString().split('T')[0]} /></div>
-                <div className="input-group"><label className="label">Nueva hora</label><select className="input" value={reschedTime} onChange={(e) => setReschedTime(e.target.value)}><option value="09:00">9:00 AM</option><option value="10:00">10:00 AM</option><option value="14:00">2:00 PM</option><option value="15:00">3:00 PM</option></select></div>
+                <div className="input-group"><label className="label">Nueva hora</label><input type="time" className="input" value={reschedTime} onChange={(e) => setReschedTime(e.target.value)} /></div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                     <button className="btn btn-ghost btn-full" onClick={() => { setReschedOpen(false); setReschedTarget(null); }}>Cancelar</button>
-                    <button className="btn btn-primary btn-full" disabled={!reschedDate} onClick={async () => {
+                    <button className="btn btn-primary btn-full" disabled={!reschedDate || rescheduleMutation.isPending} onClick={() => {
                         if (!reschedTarget || !reschedDate) return;
-                        try {
-                            const newDate = `${reschedDate}T${reschedTime}:00`;
-                            const result = await requestApi.rescheduleRequest(reschedTarget.requestId, { newDate });
-                            setRequests(prev => prev.map(r =>
-                                r.requestId === reschedTarget.requestId ? { ...r, status: 'RESCHEDULED' } : r
-                            ));
-                            if (result && result.requestId) {
-                                setRequests(prev => [result, ...prev]);
-                            }
-                            setReschedOpen(false);
-                            setReschedTarget(null);
-                            setReschedDate('');
-                            setReschedTime('09:00');
-                            showToast('Solicitud reprogramada. Oferente notificado', 'success');
-                        } catch (err) {
-                            showToast(err.message || 'No se pudo reprogramar', 'danger');
-                        }
+                        rescheduleMutation.mutate({ requestId: reschedTarget.requestId, newDate: `${reschedDate}T${reschedTime}:00` });
                     }}>Confirmar</button>
                 </div>
             </Modal>

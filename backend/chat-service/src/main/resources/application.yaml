@@ -74,10 +74,14 @@ server:
   forward-headers-strategy: native
 
 management:
+  # Puerto de gestión SEPARADO y NO publicado al host (como monolito/notif): /prometheus solo alcanzable por
+  # la red interna (donde un futuro Prometheus lo scrapea), nunca por el borde público (M41(a) / T6.2).
+  server:
+    port: ${MANAGEMENT_PORT:9090}
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       show-details: never
@@ -114,9 +118,12 @@ serviya:
       issuer: ${JWT_ISSUER:https://auth.serviya.local}
       audience: ${JWT_AUDIENCE:marketplace-api}
 
-# Logs estructurados (RNF-CHAT-17). Vacío = formato de texto (desarrollo); LOG_STRUCTURED_FORMAT=ecs → JSON con el
-# correlationId del MDC. El contenido de los mensajes NUNCA se registra (RNF-CHAT-13).
+# Logs estructurados (RNF-CHAT-17) + clave MDC unificada `correlationId` (M42). Vacío = formato de texto
+# (desarrollo, con correlationId en el patrón); LOG_STRUCTURED_FORMAT=ecs → JSON con correlationId del MDC.
+# El contenido de los mensajes NUNCA se registra (RNF-CHAT-13).
 logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"
   structured:
     format:
       console: ${LOG_STRUCTURED_FORMAT:}

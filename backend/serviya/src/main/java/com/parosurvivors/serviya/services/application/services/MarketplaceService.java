@@ -7,6 +7,7 @@ import com.parosurvivors.serviya.services.application.mappers.ServiceCommandMapp
 import com.parosurvivors.serviya.services.application.ports.input.MarketplaceServicePort;
 import com.parosurvivors.serviya.services.application.ports.output.ServicePersistencePort;
 import com.parosurvivors.serviya.services.domain.Service;
+import com.parosurvivors.serviya.shared.cache.CacheNames;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.shared.exceptions.ForbiddenException;
 import java.time.LocalDateTime;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
@@ -57,6 +59,7 @@ public class MarketplaceService implements MarketplaceServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.SERVICE_DETAIL, key = "#command.serviceId()")
     public Service update(UpdateServiceCommand command, Long requesterId, boolean isAdmin) {
         Service service = persistencePort.findById(command.serviceId())
                 .orElseThrow(
@@ -73,6 +76,7 @@ public class MarketplaceService implements MarketplaceServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.SERVICE_DETAIL, key = "#id")
     public void delete(Long id, Long requesterId, boolean isAdmin) {
         Service service = persistencePort.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Servicio no encontrado con id: " + id));
@@ -81,6 +85,7 @@ public class MarketplaceService implements MarketplaceServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.SERVICE_DETAIL, key = "#id")
     public void softDelete(Long id, Long requesterId, boolean isAdmin) {
         Service service = persistencePort.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Servicio no encontrado con id: " + id));
@@ -92,6 +97,7 @@ public class MarketplaceService implements MarketplaceServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.SERVICE_DETAIL, key = "#id")
     public void activate(Long id, Long requesterId, boolean isAdmin) {
         Service service = persistencePort.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Servicio no encontrado con id: " + id));
@@ -103,6 +109,7 @@ public class MarketplaceService implements MarketplaceServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.SERVICE_DETAIL, key = "#id")
     public void deactivate(Long id, Long requesterId, boolean isAdmin) {
         Service service = persistencePort.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Servicio no encontrado con id: " + id));
@@ -127,6 +134,7 @@ public class MarketplaceService implements MarketplaceServicePort {
     }
 
     @Override
+    @CacheEvict(cacheNames = CacheNames.SERVICE_DETAIL, allEntries = true)
     public void deactivateAllByOfferer(Long offererId) {
         // Usado por UserDeletionService al eliminar un oferente: oculta todos sus servicios del buscador.
         // Corre dentro de la transaccion del orquestador llamante.

@@ -1,24 +1,22 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AppNavbar, Avatar, ServiceImage, Icon, Modal, Stars, WhatsAppButton, ToastContainer, useToast, reportApi, serviceApi, addressApi, requestApi, getApiImageUrl } from '../../../../shared';
 
 import './ServiceDetailPage.css';
 
-const DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+// Convención del backend/AvailabilityPage: 0 = Domingo, 1 = Lunes, … 6 = Sábado.
+const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-const TIME_OPTIONS = [
-    { label: '9:00 AM',  value: '09:00:00' },
-    { label: '10:00 AM', value: '10:00:00' },
-    { label: '11:00 AM', value: '11:00:00' },
-    { label: '2:00 PM',  value: '14:00:00' },
-    { label: '3:00 PM',  value: '15:00:00' },
-    { label: '4:00 PM',  value: '16:00:00' },
-    { label: '5:00 PM',  value: '17:00:00' },
-];
+const getWeekDayName = (dayNum) => DAYS[((dayNum % 7) + 7) % 7] || 'Día';
 
-const getWeekDayName = (dayNum) => {
-    const idx = (dayNum - 1) % 7;
-    return DAYS[idx] || 'Día';
+// "09:00" -> "9:00 AM" / "17:30" -> "5:30 PM"
+const to12h = (hhmm) => {
+    const [h, m] = (hhmm || '').split(':').map(Number);
+    if (Number.isNaN(h)) return hhmm;
+    const period = h < 12 ? 'AM' : 'PM';
+    const hour12 = h % 12 === 0 ? 12 : h % 12;
+    return `${hour12}:${String(m ?? 0).padStart(2, '0')} ${period}`;
 };
 
 export function ServiceDetailPage() {
@@ -62,60 +60,41 @@ export function ServiceDetailPage() {
         }
     };
 
-    // Estados para la carga del detalle del servicio
-    const [service, setService] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
+    // M49: detalle del servicio como query cacheada (antes fetch-en-efecto).
+    const serviceQuery = useQuery({
+        queryKey: ['service-detail', id],
+        queryFn: () => serviceApi.getServiceDetail(id),
+        enabled: !!id,
+    });
+    const service = serviceQuery.data ?? null;
+    const loading = serviceQuery.isPending;
+    const error = serviceQuery.isError ? (serviceQuery.error?.message || 'Error') : null;
 
     // Estados para el formulario de solicitud
     const [date, setDate] = useState('');
-    const [selectedTime, setSelectedTime] = useState(TIME_OPTIONS[0].value);
+    const [selectedTime, setSelectedTime] = useState('09:00');
     const [selectedAddressId, setSelectedAddressId] = useState('');
-    const [addresses, setAddresses] = useState([]);
+    // M49: direcciones del usuario como query cacheada (antes fetch-en-efecto + exhaustive-deps).
+    const addressesQuery = useQuery({ queryKey: ['my-addresses'], queryFn: () => addressApi.getMyAddresses() });
+    const addresses = addressesQuery.data ?? [];
+    // Selección efectiva: la del usuario, o por defecto la primera dirección disponible.
+    const effectiveAddressId = selectedAddressId || (addresses[0] ? String(addresses[0].id) : '');
     const [submitting, setSubmitting] = useState(false);
     const [successOpen, setSuccessOpen] = useState(false);
     const [activePhotoIndex, setActivePhotoIndex] = useState(0);
     const [previewPhoto, setPreviewPhoto] = useState(null);
 
-    useEffect(() => {
-        const loadServiceDetail = async () => {
-            setLoading(true);
-            try {
-                const data = await serviceApi.getServiceDetail(id);
-                setService(data);
-                setActivePhotoIndex(0);
-            } catch (err) {
-                setError(err.message);
-                showToast("Error al cargar detalle del servicio: " + err.message, "error");
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        if (id) {
-            loadServiceDetail();
-        }
-    }, [id]);
-
-    useEffect(() => {
-        addressApi.getMyAddresses()
-            .then((data) => {
-                setAddresses(data || []);
-                if (data && data.length > 0) setSelectedAddressId(String(data[0].id));
-            })
-            .catch(() => {/* usuario no autenticado o sin direcciones, se ignora silenciosamente */});
-    }, []);
 
     const handleRequestService = async () => {
         if (!date) { showToast('Por favor selecciona una fecha', 'error'); return; }
-        if (!selectedAddressId) { showToast('Por favor selecciona una dirección', 'error'); return; }
+        if (!effectiveAddressId) { showToast('Por favor selecciona una dirección', 'error'); return; }
 
         setSubmitting(true);
         try {
             await requestApi.createRequest({
                 serviceId: parseInt(id),
-                addressId: parseInt(selectedAddressId),
-                scheduledDate: `${date}T${selectedTime}`,
+                addressId: parseInt(effectiveAddressId),
+                scheduledDate: `${date}T${selectedTime}:00`,
             });
             setSuccessOpen(true);
         } catch (err) {
@@ -293,8 +272,8 @@ export function ServiceDetailPage() {
                             <div className="avail-grid">
                                 {service.availability.map((avail, i) => {
                                     const dayName = getWeekDayName(avail.weekDay);
-                                    const start = avail.startTime.substring(0, 5);
-                                    const end = avail.endTime.substring(0, 5);
+                                    const start = to12h(avail.startTime.substring(0, 5));
+                                    const end = to12h(avail.endTime.substring(0, 5));
                                     return (
                                         <div
                                             key={avail.id || i}
@@ -302,7 +281,6 @@ export function ServiceDetailPage() {
                                             onClick={() => setActiveSlot(i)}
                                         >
                                             <div className="avail-lbl">{dayName}</div>
-                                            <div className="avail-day">Día {avail.weekDay}</div>
                                             <div className="avail-hr">{start}–{end}</div>
                                         </div>
                                     );
@@ -371,18 +349,14 @@ export function ServiceDetailPage() {
                         </div>
                         <div className="input-group">
                             <label className="label">Hora</label>
-                            <select className="input" value={selectedTime} onChange={(e) => setSelectedTime(e.target.value)}>
-                                {TIME_OPTIONS.map((opt) => (
-                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                ))}
-                            </select>
+                            <input type="time" className="input" value={selectedTime} onChange={(e) => setSelectedTime(e.target.value)} />
                         </div>
                         <div className="input-group">
                             <label className="label">Dirección</label>
                             {addresses.length > 0 ? (
                                 <select
                                     className="input"
-                                    value={selectedAddressId}
+                                    value={effectiveAddressId}
                                     onChange={(e) => {
                                         if (e.target.value === '__new') navigate('/profile');
                                         else setSelectedAddressId(e.target.value);

@@ -4,8 +4,11 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.parosurvivors.serviya.profiles.application.ports.input.OffererAvailabilityServicePort;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -120,5 +124,17 @@ class OffererAvailabilityControllerIntegrationTest {
 
         mockMvc.perform(post("/api/v1/offerers/me/availability/slots/" + SLOT_ID + "/deactivate"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void setSchedule_returns400_whenSlotFailsBeanValidation() throws Exception {
+        // M30: @Valid activo sobre List<AvailabilitySlotForm> rechaza weekDay fuera de 0..6 antes del servicio.
+        mockMvc.perform(put("/api/v1/offerers/me/availability")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[{\"weekDay\": 9, \"startTime\": \"08:00\", \"endTime\": \"12:00\"}]"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(offererAvailabilityService);
     }
 }

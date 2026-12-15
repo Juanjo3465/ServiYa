@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.RedisPassword;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -27,19 +28,27 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 /**
- * Prueba de exclusión mutua del lock distribuido contra un Redis real y efímero (Testcontainers).
- * Se SALTA (no falla) si no hay Docker, para no romper el baseline en entornos sin Docker. La batería
- * completa de concurrencia/observabilidad llega en la Fase 5; esto es el mínimo del slice (criterios
- * de aceptación de la Fase 2 en la guía).
+ * Prueba de exclusión mutua del lock distribuido contra un Redis real y efímero (Testcontainers) con
+ * configuración equivalente a {@code coord.conf} y ACL de mínimo privilegio ({@code default off},
+ * usuario {@code svc-serviya-coord}, BK-10).
  */
 @Testcontainers(disabledWithoutDocker = true)
 class RedisDistributedLockTest {
 
     @Container
     static final GenericContainer<?> REDIS =
-            new GenericContainer<>(DockerImageName.parse("redis:8.2-alpine")).withExposedPorts(6379);
+            new GenericContainer<>(DockerImageName.parse("redis:8.2.10-alpine"))
+                    .withCopyFileToContainer(
+                            MountableFile.forClasspathResource("redis-test/coord.test.conf"),
+                            "/usr/local/etc/redis/redis.conf")
+                    .withCopyFileToContainer(
+                            MountableFile.forClasspathResource("redis-test/users.coord.test.acl"),
+                            "/usr/local/etc/redis/users.acl")
+                    .withCommand("redis-server", "/usr/local/etc/redis/redis.conf")
+                    .withExposedPorts(6379);
 
     static LettuceConnectionFactory factory;
     static StringRedisTemplate redis;
@@ -47,8 +56,10 @@ class RedisDistributedLockTest {
 
     @BeforeAll
     static void setUp() {
-        factory = new LettuceConnectionFactory(
-                new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        RedisStandaloneConfiguration cfg = new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379));
+        cfg.setUsername("svc-serviya-coord");
+        cfg.setPassword(RedisPassword.of("test-coord-secret"));
+        factory = new LettuceConnectionFactory(cfg);
         factory.afterPropertiesSet();
         factory.start();
         redis = new StringRedisTemplate(factory);
@@ -199,12 +210,25 @@ class RedisDistributedLockTest {
         assertThat(h.renew(Duration.ofSeconds(60))).isFalse();                                    // renew lost
         h.close();                                                                                // release lost (ya no es nuestro)
 
-        assertThat(counter(registry, "redis.lock.acquire", "acquired")).isEqualTo(1.0);
-        assertThat(counter(registry, "redis.lock.acquire", "busy")).isEqualTo(1.0);
+        // redis.lock.acquire es Timer (§3.5 / BK-11)
+        assertThat(registry.get("redis.lock.acquire").tag("resource", resource).tag("result", "acquired").timer().count())
+                .isEqualTo(1L);
+        assertThat(registry.get("redis.lock.acquire").tag("resource", resource).tag("result", "busy").timer().count())
+                .isEqualTo(1L);
         assertThat(counter(registry, "redis.lock.renew", "ok")).isEqualTo(1.0);
         assertThat(counter(registry, "redis.lock.renew", "lost")).isEqualTo(1.0);
         assertThat(counter(registry, "redis.lock.release", "released")).isEqualTo(1.0);
         assertThat(counter(registry, "redis.lock.release", "lost")).isEqualTo(1.0);
+        // redis.lock.held (Timer, §3.5): debe registrar exactamente 1 muestra aunque close() se llame dos veces.
+        assertThat(registry.get("redis.lock.held").tag("resource", resource).timer().count()).isEqualTo(1L);
+
+        // BK-06: un recurso con ID dinámico (p. ej. proposal:12345) emite el tag sin el ID para evitar alta cardinalidad
+        try (LockHandle fenced = instrumented.tryAcquireFenced("proposal:12345", Duration.ofSeconds(30)).orElseThrow()) {
+            assertThat(fenced.fencingToken()).isPresent();
+        }
+        assertThat(registry.get("redis.lock.acquire").tag("resource", "proposal").tag("result", "acquired").timer().count())
+                .isEqualTo(1L);
+        assertThat(registry.get("redis.lock.held").tag("resource", "proposal").timer().count()).isEqualTo(1L);
     }
 
     private static double counter(SimpleMeterRegistry reg, String name, String result) {

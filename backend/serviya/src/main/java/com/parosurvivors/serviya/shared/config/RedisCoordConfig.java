@@ -94,7 +94,7 @@ public class RedisCoordConfig {
      * Construye una {@link LettuceConnectionFactory} standalone desde un nodo del contrato. Reutilizable
      * por la configuración de caché (Fase 6). Falla fuerte si el modo no es {@code standalone}.
      */
-    static LettuceConnectionFactory buildStandaloneFactory(AppRedisProperties.Node node, String clientName) {
+    public static LettuceConnectionFactory buildStandaloneFactory(AppRedisProperties.Node node, String clientName) {
         return buildStandaloneFactory(node, clientName, node.getTimeout());
     }
 

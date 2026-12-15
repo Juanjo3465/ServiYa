@@ -2,6 +2,8 @@ package com.parosurvivors.serviya.shared.audit;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Component
 @RequiredArgsConstructor
-public class SecurityAuditPersistenceAdapter implements SecurityAuditPort {
+public class SecurityAuditPersistenceAdapter implements SecurityAuditPort, SecurityAuditQueryPort {
 
     private static final String METRIC = "security.audit.event";
 
@@ -30,6 +32,9 @@ public class SecurityAuditPersistenceAdapter implements SecurityAuditPort {
         SecurityAuditEntity entity = new SecurityAuditEntity();
         entity.setEventType(entry.eventType());
         entity.setUserId(entry.userId());
+        entity.setActorId(entry.actorId());
+        entity.setTargetType(entry.targetType());
+        entity.setTargetId(entry.targetId());
         entity.setSuccess(entry.success());
         entity.setDetail(entry.detail());
         entity.setIp(entry.ip());
@@ -40,5 +45,16 @@ public class SecurityAuditPersistenceAdapter implements SecurityAuditPort {
 
         meters.counter(METRIC, "type", entry.eventType().name(),
                 "result", entry.success() ? "success" : "failure").increment();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<SecurityAuditRecord> search(
+            AuditEventType eventType, Long actorId, Long userId, String targetType, Pageable pageable) {
+        return repository.search(eventType, actorId, userId, targetType, pageable)
+                .map(e -> new SecurityAuditRecord(
+                        e.getId(), e.getEventType(), e.getUserId(), e.getActorId(),
+                        e.getTargetType(), e.getTargetId(), e.isSuccess(), e.getDetail(),
+                        e.getIp(), e.getUserAgent(), e.getCorrelationId(), e.getOccurredAt()));
     }
 }

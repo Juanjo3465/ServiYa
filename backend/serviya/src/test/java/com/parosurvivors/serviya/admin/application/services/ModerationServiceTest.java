@@ -7,6 +7,8 @@ import com.parosurvivors.serviya.reports.api.ReportCommandApi;
 import com.parosurvivors.serviya.reports.api.ReportQueryApi;
 import com.parosurvivors.serviya.reports.api.dto.ReportSummarySnapshot;
 import com.parosurvivors.serviya.requests.api.RequestCommandApi;
+import com.parosurvivors.serviya.shared.audit.AuditEventType;
+import com.parosurvivors.serviya.shared.audit.SecurityAuditServicePort;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
 import com.parosurvivors.serviya.users.api.UserCommandApi;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,7 @@ class ModerationServiceTest {
     @Mock private UserCommandApi userCommandApi;
     @Mock private NotificationCommandApi notificationCommandApi;
     @Mock private AdminActionGuard adminActionGuard;
+    @Mock private SecurityAuditServicePort auditService;
 
     @InjectMocks
     private ModerationService service;
@@ -67,6 +70,7 @@ class ModerationServiceTest {
 
         verify(notificationCommandApi).notify(any());
         verify(reportCommandApi).resolveReport(1L, ADMIN, "WARN");
+        verify(auditService).recordAction(AuditEventType.MODERATION_WARN, ADMIN, REPORTED, "REPORT", 1L, "category=SPAM");
         verify(userCommandApi, never()).banUser(any(), any());
     }
 

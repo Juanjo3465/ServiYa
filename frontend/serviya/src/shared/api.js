@@ -56,13 +56,35 @@ export function userIdFromToken(token = getToken()) {
 // token, que viaja en una cookie HttpOnly (Path=/api/v1/auth) — el JS no la ve, por eso va en cookie.
 // Refresco ÚNICO compartido (T6.6): si varias peticiones reciben 401 a la vez, todas esperan la MISMA
 // promesa; así no se dispara una tormenta de refresh ni se rotan tokens en carrera.
+// T6.24: timeout de peticiones. Sin esto, si el backend se cuelga o tarda mucho en responder, el fetch
+// queda esperando hasta el timeout largo del navegador → la UI se queda colgada (spinner perpetuo). Se
+// envuelve TODO fetch con un AbortController; al abortar se lanza un error de red tratable (status 0).
+const REQUEST_TIMEOUT_MS = 15000;
+async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } catch (e) {
+        if (e.name === 'AbortError') {
+            const err = new Error('La petición tardó demasiado. Revisa tu conexión e inténtalo de nuevo.');
+            err.status = 0;
+            err.timeout = true;
+            throw err;
+        }
+        throw e;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 let refreshPromise = null;
 async function tryRefresh() {
     if (!refreshPromise) {
         refreshPromise = (async () => {
             try {
                 // Sin Authorization: la identidad del refresh sale de la cookie. credentials:'include' la envía.
-                const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+                const res = await fetchWithTimeout(`${API_BASE}/api/v1/auth/refresh`, {
                     method: 'POST',
                     credentials: 'include',
                 });
@@ -99,7 +121,7 @@ async function doRequest(path, { method = 'GET', body, auth = false, formData = 
         if (token) headers.Authorization = `Bearer ${token}`;
     }
 
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetchWithTimeout(`${API_BASE}${path}`, {
         method,
         headers,
         // Envía/recibe la cookie de refresh (solo viaja a Path=/api/v1/auth); el gateway permite credenciales.
@@ -149,7 +171,7 @@ export const authApi = {
     // access local. Tolerante: aunque falle la llamada, el token local se limpia.
     logout: async () => {
         try {
-            await fetch(`${API_BASE}/api/v1/auth/logout`, { method: 'POST', credentials: 'include' });
+            await fetchWithTimeout(`${API_BASE}/api/v1/auth/logout`, { method: 'POST', credentials: 'include' });
         } catch {
             /* red caída: igualmente limpiamos el estado local */
         }
@@ -163,9 +185,17 @@ export const authApi = {
     // 2) Valida el token del enlace (lanza si es inválido/expirado).
     validateResetToken: (token) =>
         request('/api/v1/auth/password-reset/validate', { method: 'POST', body: { token } }),
-    // 3) Confirma la nueva contraseña (mínimo 8 caracteres).
+    // 3) Confirma la nueva contraseña (política de fortaleza: ver backend @StrongPassword).
     confirmPasswordReset: (token, newPassword) =>
         request('/api/v1/auth/password-reset/confirm', { method: 'POST', body: { token, newPassword } }),
+
+    // M27 — verificación de email por enlace de un solo uso.
+    // Confirma el correo con el token del enlace (204 ok / 409 inválido-expirado-usado).
+    verifyEmail: (token) =>
+        request('/api/v1/auth/verify-email', { method: 'POST', body: { token } }),
+    // Reenvía el correo de verificación al usuario autenticado (202; no-op si ya está verificado).
+    resendVerificationEmail: () =>
+        request('/api/v1/auth/verify-email/resend', { method: 'POST', auth: true }),
 };
 
 export const profileApi = {
@@ -540,4 +570,28 @@ export function homePathForRoles(roles = []) {
     if (roles.includes('ADMIN')) return '/admin/dashboard';
     if (roles.includes('OFFERER')) return '/offerer/dashboard';
     return '/dashboard';
+}
+
+// --- Rol activo (modo de navegación) para usuarios con varios roles ----------------------------------
+// Un usuario puede tener CLIENT y OFFERER a la vez. El "rol activo" decide qué menú muestran las páginas
+// COMPARTIDAS (perfil, notificaciones, reportes, mensajes). Se persiste por navegador y el usuario lo
+// cambia con el switcher del sidebar; los dashboards de cada rol lo fijan al entrar.
+const ACTIVE_ROLE_KEY = 'serviya.activeRole';
+
+/** Rol activo efectivo, siempre acotado a un rol que el usuario realmente tiene. */
+export function getActiveRole(token = getToken()) {
+    const roles = rolesFromToken(token);
+    let stored = null;
+    try { stored = localStorage.getItem(ACTIVE_ROLE_KEY); } catch { /* storage no disponible */ }
+    if (stored && roles.includes(stored)) return stored;
+    return roles.includes('OFFERER') ? 'OFFERER' : 'CLIENT';
+}
+
+export function setActiveRole(role) {
+    try { localStorage.setItem(ACTIVE_ROLE_KEY, role); } catch { /* storage no disponible */ }
+}
+
+/** Ruta del panel principal de un rol. */
+export function dashboardPathForRole(role) {
+    return role === 'OFFERER' ? '/offerer/dashboard' : '/dashboard';
 }

@@ -22,6 +22,7 @@ import com.parosurvivors.serviya.services.api.ServiceQueryApi;
 import com.parosurvivors.serviya.services.api.dto.CategorySnapshot;
 import com.parosurvivors.serviya.services.api.dto.ServiceSnapshot;
 import com.parosurvivors.serviya.shared.events.application.ports.output.DomainEventPublisherPort;
+import com.parosurvivors.serviya.shared.events.domain.DomainEventIds;
 import com.parosurvivors.serviya.shared.events.domain.RequestStatusChangedEvent;
 import com.parosurvivors.serviya.shared.events.domain.RescheduleProposalCreatedEvent;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
@@ -97,7 +98,8 @@ public class RescheduleProposalService implements RescheduleProposalServicePort 
         RescheduleProposal saved = rescheduleProposalPersistencePort.save(proposal);
         // La participación del oferente en el flujo de reprogramación es proponer: cuenta la propuesta.
         eventPublisher.publish(new RescheduleProposalCreatedEvent(
-                saved.getId(), request.getId(), request.getOffererId(), request.getClientId()));
+                saved.getId(), request.getId(), request.getOffererId(), request.getClientId(),
+                DomainEventIds.newId()));
         profileQueryApi.findProfile(command.offererId())
                 .ifPresent(offerer -> notificationServicePort.notify(
                         request.getClientId(),
@@ -314,6 +316,7 @@ public class RescheduleProposalService implements RescheduleProposalServicePort 
                 request.getOffererId(),
                 request.getServiceId(),
                 previous != null ? previous.name() : null,
-                request.getStatus() != null ? request.getStatus().name() : null));
+                request.getStatus() != null ? request.getStatus().name() : null,
+                DomainEventIds.newId()));
     }
 }

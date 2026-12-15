@@ -3,6 +3,8 @@ package com.parosurvivors.serviya.admin.application.services;
 import com.parosurvivors.serviya.notifications.api.NotificationCommandApi;
 import com.parosurvivors.serviya.requests.api.RequestCommandApi;
 import com.parosurvivors.serviya.services.api.ServiceCommandApi;
+import com.parosurvivors.serviya.shared.audit.AuditEventType;
+import com.parosurvivors.serviya.shared.audit.SecurityAuditServicePort;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
 import com.parosurvivors.serviya.users.api.UserCommandApi;
 import com.parosurvivors.serviya.users.api.UserQueryApi;
@@ -35,6 +37,7 @@ class AdminServiceTest {
     @Mock private ServiceCommandApi serviceCommandApi;
     @Mock private NotificationCommandApi notificationCommandApi;
     @Mock private AdminActionGuard adminActionGuard;
+    @Mock private SecurityAuditServicePort auditService;
 
     @InjectMocks
     private AdminService service;
@@ -55,6 +58,7 @@ class AdminServiceTest {
         inOrder.verify(adminActionGuard).requireNotSelf(ADMIN, TARGET);
         inOrder.verify(adminActionGuard).requireAnotherActiveAdmin(TARGET);
         inOrder.verify(userCommandApi).banUser(TARGET, "spam");
+        verify(auditService).recordAction(AuditEventType.BAN, ADMIN, TARGET, "USER", TARGET, "spam");
     }
 
     @Test

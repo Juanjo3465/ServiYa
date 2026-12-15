@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { DashboardLayout, Avatar, Icon, Modal, ToastContainer, useToast, CLIENT_NAV, OFFERER_NAV, profileApi, addressApi, accountApi, isAuthenticated, saveToken, clearToken, rolesFromToken, getApiImageUrl } from '../../../../shared';
+import { DashboardLayout, Avatar, Icon, Modal, PasswordInput, ToastContainer, useToast, navForActiveRole, profileApi, addressApi, accountApi, isAuthenticated, saveToken, clearToken, rolesFromToken, getApiImageUrl } from '../../../../shared';
 import { metricsApi } from '../../../../shared/api';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 
 import './ProfilePage.css';
 import 'leaflet/dist/leaflet.css';
+import '../../../../shared/leafletIcon';
 import { useForm } from "react-hook-form";
 
 const TABS = ['Información personal', 'Mis direcciones', 'Credenciales', 'Mis métricas', 'Roles'];
@@ -18,41 +20,26 @@ function AddressModal({
     showToast,
     profile
 }) {
-    const [location, setLocation] = useState(null);
+    // Estado inicial derivado del prop EN EL MONTAJE (el modal se re-monta en cada apertura, así que no
+    // hace falta un efecto de "sembrado"): `location` desde las coords y `main` desde el perfil, vía el
+    // inicializador perezoso de useState y los defaultValues de react-hook-form.
+    const [location, setLocation] = useState(
+        editedAddress?.latitude != null && editedAddress?.longitude != null
+            ? { latitude: editedAddress.latitude, longitude: editedAddress.longitude }
+            : null
+    );
     const [geoLoading, setGeoLoading] = useState(false);
     const {
         register,
         handleSubmit,
-        reset,
         setValue
     } = useForm({
-        defaultValues: editedAddress || {}
-    })
+        defaultValues: editedAddress
+            ? { ...editedAddress, main: profile?.primaryAddressId === editedAddress.id }
+            : {}
+    });
 
-    useEffect(() => {
-        if (!editedAddress) return;
-
-        reset(editedAddress);
-
-        setValue("main", profile?.primaryAddressId === editedAddress.id);
-
-        if (editedAddress.latitude != null && editedAddress.longitude != null) {
-            setLocation({
-                latitude: editedAddress.latitude,
-                longitude: editedAddress.longitude
-            });
-        }
-    }, [editedAddress, reset]);
-
-    useEffect(() => {
-        if (!location) return;
-
-        reverseGeocode(
-            location.latitude,
-            location.longitude
-        );
-    }, [location]);
-
+    // Declarada ANTES del efecto que la usa (evita react-hooks/immutability "accessed before declared").
     const reverseGeocode = async (lat, lng) => {
         setGeoLoading(true);
         try {
@@ -69,11 +56,20 @@ function AddressModal({
                 data.address?.village ||
                 ""
             );
-        } catch (error) {
+        } catch {
             showToast('No fue posible obtener la dirección', 'danger');
         } finally {
             setGeoLoading(false);
         }
+    };
+
+    // Selección de un punto (clic en el mapa, arrastre del marcador o "usar mi ubicación"): actualiza la
+    // ubicación y dispara el reverse-geocoding DESDE el evento, no desde un efecto. El montaje con una
+    // dirección ya guardada NO re-geocodifica (conserva su texto). (Antes el efecto lo sobrescribía;
+    // verificar en smoke test de editar dirección.)
+    const selectLocation = ({ latitude, longitude }) => {
+        setLocation({ latitude, longitude });
+        reverseGeocode(latitude, longitude);
     };
 
     const useMyLocation = () => {
@@ -82,7 +78,7 @@ function AddressModal({
             return;
         }
         navigator.geolocation.getCurrentPosition(
-            (pos) => setLocation({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+            (pos) => selectLocation({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
             () => showToast('No se pudo obtener tu ubicación', 'danger')
         );
     };
@@ -117,7 +113,7 @@ function AddressModal({
                             url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                         />
                         <RecenterMap location={location} />
-                        <LocationMarker location={location} onLocationSelect={setLocation} />
+                        <LocationMarker location={location} onLocationSelect={selectLocation} />
                     </MapContainer>
 
                     <button
@@ -221,16 +217,17 @@ function RecenterMap({ location }) {
     const map = useMap();
 
     useEffect(() => {
-        if (location) {
-            map.flyTo(
-                [location.latitude, location.longitude],
-                16,
-                {
-                    animate: true,
-                    duration: 1
-                }
-            );
-        }
+        if (!location) return;
+        // El mapa dentro del modal puede montarse con tamaño 0 (al EDITAR, `location` ya viene puesto en
+        // el primer render): diferir un tick, recalcular el tamaño y centrar SIN animación, todo protegido
+        // para que un fallo del mapa no escale al Error Boundary (los errores de useEffect lo alcanzan).
+        const id = setTimeout(() => {
+            try {
+                map.invalidateSize();
+                map.setView([location.latitude, location.longitude], 16, { animate: false });
+            } catch { /* el mapa aún no está listo: se ignora */ }
+        }, 0);
+        return () => clearTimeout(id);
     }, [location, map]);
 
     return null;
@@ -244,11 +241,15 @@ export function ProfilePage() {
     const [editAddressOpen, setEditAddressOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [profile, setProfile] = useState(null);
-    const [offererProfile, setOffererProfile] = useState(null);
-    const [addresses, setAddresses] = useState([]);
+    // M49: direcciones como query compartida; las acciones actualizan la caché con patchAddresses.
+    const queryClient = useQueryClient();
+    const addressesQuery = useQuery({ queryKey: ['my-addresses'], queryFn: () => addressApi.getMyAddresses() });
+    const addresses = addressesQuery.data ?? [];
+    const patchAddresses = (updater) => queryClient.setQueryData(['my-addresses'], (prev) => updater(prev ?? []));
     const [editedAddress, setEditedAddress] = useState(null);
     const [isOfferer, setIsOfferer] = useState(false);
-    const [offererForm, setOffererForm] = useState({ whatsappNumber: '', publicDescription: '', specialty: '' });
+    // M49: perfil público del oferente como query; `offererEdits` es el overlay editable (null = dato servidor).
+    const [offererEdits, setOffererEdits] = useState(null);
     const [savingOffererProfile, setSavingOffererProfile] = useState(false);
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
     const fileInputRef = useRef(null);
@@ -371,25 +372,7 @@ export function ProfilePage() {
             .finally(() => setSavingProfile(false));
     };
 
-    useEffect(() => {
-        addressApi.getMyAddresses()
-            .then(setAddresses)
-            .catch((e) => showToast(e.message || 'No se pudieron cargar tus direcciones', 'danger'));
-    }, [profile?.id]);
 
-    useEffect(() => {
-        if (!isOfferer) return;
-        profileApi.getOffererProfile()
-            .then((data) => {
-                setOffererProfile(data);
-                setOffererForm({
-                    whatsappNumber: data?.whatsappNumber || '',
-                    publicDescription: data?.publicDescription || '',
-                    specialty: data?.specialty || '',
-                });
-            })
-            .catch((e) => showToast(e.message || 'No se pudo cargar el perfil de oferente', 'danger'));
-    }, [isOfferer]);
 
     useEffect(() => {
         metricsApi.getMyMetrics()
@@ -420,6 +403,18 @@ export function ProfilePage() {
             .finally(() => setLoadingMetrics(false));
     }, [isOfferer]);
 
+    // Perfil público del oferente (M49): query + overlay editable (offererEdits).
+    const offererProfileQuery = useQuery({
+        queryKey: ['offerer-profile'],
+        queryFn: () => profileApi.getOffererProfile(),
+        enabled: isOfferer,
+    });
+    const offererForm = offererEdits ?? {
+        whatsappNumber: offererProfileQuery.data?.whatsappNumber || '',
+        publicDescription: offererProfileQuery.data?.publicDescription || '',
+        specialty: offererProfileQuery.data?.specialty || '',
+    };
+
     // Iniciales para el avatar a partir del nombre completo.
     const initials = (profile?.fullName || 'U')
         .split(' ').filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
@@ -442,7 +437,7 @@ export function ProfilePage() {
         return profileApi
             .changeMainAddress({ addressId })
             .then(() => {
-                setAddresses(prev =>
+                patchAddresses(prev =>
                     prev.map(a => ({
                         ...a,
                         main: a.id === addressId
@@ -467,7 +462,7 @@ export function ProfilePage() {
         return profileApi
             .changeMainAddress({ addressId: null })
             .then(() => {
-                setAddresses(prev =>
+                patchAddresses(prev =>
                     prev.map(a => ({
                         ...a,
                         main: false
@@ -496,7 +491,7 @@ export function ProfilePage() {
         addressApi
             .createAddress(payload)
             .then((created) => {
-                setAddresses(prev => [
+                patchAddresses(prev => [
                     ...prev,
                     { ...created }
                 ]);
@@ -532,7 +527,7 @@ export function ProfilePage() {
         addressApi
             .updateAddress(payload.id, payload)
             .then(() => {
-                setAddresses(prev =>
+                patchAddresses(prev =>
                     prev.map(a =>
                         a.id === payload.id
                             ? payload
@@ -563,7 +558,7 @@ export function ProfilePage() {
         addressApi
             .deleteAddress(address.id)
             .then(() => {
-                setAddresses(prev => prev.filter(a => a.id !== address.id));
+                patchAddresses(prev => prev.filter(a => a.id !== address.id));
                 showToast('Dirección eliminada', 'danger');
             })
             .catch(e =>
@@ -578,13 +573,10 @@ export function ProfilePage() {
     const handleOffererProfileSave = () => {
         setSavingOffererProfile(true);
         profileApi.updateOffererProfile(offererForm)
-            .then((data) => {
-                setOffererProfile(data);
-                setOffererForm({
-                    whatsappNumber: data?.whatsappNumber || '',
-                    publicDescription: data?.publicDescription || '',
-                    specialty: data?.specialty || '',
-                });
+            .then(() => {
+                // Descarta el overlay y refresca el dato del servidor (la query vuelve a leer).
+                setOffererEdits(null);
+                queryClient.invalidateQueries({ queryKey: ['offerer-profile'] });
                 showToast('Perfil público del oferente actualizado', 'success');
             })
             .catch((e) => showToast(e.message || 'No se pudo actualizar el perfil de oferente', 'danger'))
@@ -630,17 +622,22 @@ export function ProfilePage() {
         setChangingPassword(true);
         profileApi.changePassword(currentPassword, newPassword)
             .then(() => {
-                showToast('Contraseña actualizada', 'success');
+                // Cambiar la contraseña REVOCA la sesión actual (min_iat, seguridad): en vez de dejar al
+                // usuario en la pestaña hasta que una petición falle con 401 y lo saque de golpe, cerramos
+                // sesión y lo llevamos a /login con aviso.
                 setCurrentPassword('');
                 setNewPassword('');
                 setConfirmNewPassword('');
+                showToast('Contraseña actualizada. Vuelve a iniciar sesión.', 'success');
+                clearToken();
+                setTimeout(() => navigate('/login'), 1200);
             })
             .catch((e) => showToast(e.message || 'No se pudo cambiar la contraseña', 'danger'))
             .finally(() => setChangingPassword(false));
     }
 
     return (
-        <DashboardLayout sections={isOfferer ? OFFERER_NAV : CLIENT_NAV} avatar={initials} avatarSrc={profilePhotoSrc}>
+        <DashboardLayout sections={navForActiveRole()} avatar={initials} avatarSrc={profilePhotoSrc}>
             <div className="ph"><h1>Mi perfil</h1><p>Gestiona tu información personal y configuración de cuenta</p></div>
 
             <div className="tabs">
@@ -702,15 +699,15 @@ export function ProfilePage() {
                             <div className="card-title">Perfil público del oferente</div>
                             <div className="input-group">
                                 <label className="label">WhatsApp</label>
-                                <input className="input" value={offererForm.whatsappNumber} onChange={(e) => setOffererForm(prev => ({ ...prev, whatsappNumber: e.target.value }))} />
+                                <input className="input" value={offererForm.whatsappNumber} onChange={(e) => setOffererEdits({ ...offererForm, whatsappNumber: e.target.value })} />
                             </div>
                             <div className="input-group">
                                 <label className="label">Descripción pública</label>
-                                <textarea className="input" rows={4} value={offererForm.publicDescription} onChange={(e) => setOffererForm(prev => ({ ...prev, publicDescription: e.target.value }))} />
+                                <textarea className="input" rows={4} value={offererForm.publicDescription} onChange={(e) => setOffererEdits({ ...offererForm, publicDescription: e.target.value })} />
                             </div>
                             <div className="input-group">
                                 <label className="label">Especialidad</label>
-                                <input className="input" value={offererForm.specialty} onChange={(e) => setOffererForm(prev => ({ ...prev, specialty: e.target.value }))} />
+                                <input className="input" value={offererForm.specialty} onChange={(e) => setOffererEdits({ ...offererForm, specialty: e.target.value })} />
                             </div>
                             <button className="btn btn-primary" onClick={handleOffererProfileSave} disabled={savingOffererProfile}>
                                 {savingOffererProfile ? 'Guardando...' : 'Guardar perfil público'}
@@ -750,16 +747,14 @@ export function ProfilePage() {
                         <div className="card-title">Cambiar correo electrónico</div>
                         <div className="input-group"><label className="label">Correo actual</label><input className="input" defaultValue="jp@email.com" disabled /></div>
                         <div className="input-group"><label className="label">Nuevo correo</label><input className="input" type="email" placeholder="nuevocorreo@ejemplo.com" /></div>
-                        <div className="input-group"><label className="label">Confirmar contraseña actual</label><input className="input" type="password" placeholder="••••••••" /></div>
+                        <div className="input-group"><label className="label">Confirmar contraseña actual</label><PasswordInput placeholder="••••••••" /></div>
                         <button className="btn btn-primary" onClick={() => showToast('Correo actualizado', 'success')}>Cambiar correo</button>
                     </div>
                     <div className="card">
                         <div className="card-title">Cambiar contraseña</div>
                         <div className="input-group">
                             <label className="label">Contraseña actual</label>
-                            <input
-                                className="input"
-                                type="password"
+                            <PasswordInput
                                 placeholder="••••••••"
                                 value={currentPassword}
                                 onChange={(e) => setCurrentPassword(e.target.value)}
@@ -767,9 +762,7 @@ export function ProfilePage() {
                         </div>
                         <div className="input-group">
                             <label className="label">Nueva contraseña</label>
-                            <input
-                                className="input"
-                                type="password"
+                            <PasswordInput
                                 placeholder="Mínimo 8 caracteres"
                                 value={newPassword}
                                 onChange={(e) => setNewPassword(e.target.value)}
@@ -777,9 +770,7 @@ export function ProfilePage() {
                         </div>
                         <div className="input-group">
                             <label className="label">Confirmar nueva contraseña</label>
-                            <input
-                                className="input"
-                                type="password"
+                            <PasswordInput
                                 placeholder="Repite la contraseña"
                                 value={confirmNewPassword}
                                 onChange={(e) => setConfirmNewPassword(e.target.value)}

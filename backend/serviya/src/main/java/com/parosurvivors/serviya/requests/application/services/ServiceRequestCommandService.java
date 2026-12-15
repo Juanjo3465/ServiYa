@@ -14,6 +14,7 @@ import com.parosurvivors.serviya.services.api.dto.ServiceAvailabilitySnapshot;
 import com.parosurvivors.serviya.services.api.dto.ServiceSnapshot;
 import com.parosurvivors.serviya.shared.events.application.ChatEventPublisher;
 import com.parosurvivors.serviya.shared.events.application.ports.output.DomainEventPublisherPort;
+import com.parosurvivors.serviya.shared.events.domain.DomainEventIds;
 import com.parosurvivors.serviya.shared.events.domain.RequestCreatedEvent;
 import com.parosurvivors.serviya.shared.events.domain.RequestStatusChangedEvent;
 import com.parosurvivors.serviya.profiles.api.ProfileQueryApi;
@@ -58,6 +59,12 @@ public class ServiceRequestCommandService implements ServiceRequestCommandServic
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Servicio no encontrado con id: " + command.serviceId()));
 
+        // Regla de negocio (M48): un usuario con rol dual no puede contratar su PROPIO servicio
+        // (el cliente de la solicitud no puede ser el oferente del servicio).
+        if (service.offererId() != null && service.offererId().equals(command.clientId())) {
+            throw new BusinessRuleException("No puedes solicitar tu propio servicio.");
+        }
+
         checkServiceAvailability(command.serviceId(), command.scheduledDate());
         checkWithinRadius(command.serviceId(), command.addressId());
 
@@ -71,7 +78,8 @@ public class ServiceRequestCommandService implements ServiceRequestCommandServic
         ServiceRequest saved = serviceRequestPersistencePort.save(serviceRequest);
         // Solicitud original: alimenta requests_sent (cliente) y requests_received (oferente).
         eventPublisher.publish(new RequestCreatedEvent(
-                saved.getId(), saved.getClientId(), saved.getOffererId(), saved.getServiceId()));
+                saved.getId(), saved.getClientId(), saved.getOffererId(), saved.getServiceId(),
+                DomainEventIds.newId()));
         // Evento de integracion para el chat: abre la conversacion REQUEST.
         chatEventPublisher.requestCreated(
                 saved.getId(), saved.getClientId(), saved.getOffererId(), saved.getServiceId(),
@@ -351,6 +359,11 @@ public class ServiceRequestCommandService implements ServiceRequestCommandServic
         ServiceRequest request = loadRequest(requestId);
         requireOwnership(request.getClientId(), clientId);
 
+        // Regla de negocio: la reprogramación LIBRE del cliente debe caer dentro de la disponibilidad del
+        // servicio (igual que al crear la solicitud). El oferente sí puede salirse, pero por el flujo de
+        // PROPUESTA de reprogramación (rescheduleProposalService), no por esta vía.
+        checkServiceAvailability(request.getServiceId(), newDate);
+
         RequestStatus previous = request.getStatus();
         request.markRescheduled(clientId);
         ServiceRequest replacement = request.rescheduleTo(newDate, RequestStatus.PENDING, clientId);
@@ -395,7 +408,8 @@ public class ServiceRequestCommandService implements ServiceRequestCommandServic
                 request.getOffererId(),
                 request.getServiceId(),
                 previous != null ? previous.name() : null,
-                request.getStatus() != null ? request.getStatus().name() : null));
+                request.getStatus() != null ? request.getStatus().name() : null,
+                DomainEventIds.newId()));
         chatEventPublisher.requestStatusChanged(
                 request.getId(),
                 request.getUpdatedBy(),

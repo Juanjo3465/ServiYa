@@ -1,13 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { useNavigate } from 'react-router-dom';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { DashboardLayout, Icon, Modal, ToastContainer, useToast, CLIENT_NAV } from '../../../../shared';
 import { proposalApi, requestApi } from '../../../../shared/api';
 import { formatDate, getInitials } from '../../utils';
-
-const TIME_OPTIONS = [
-    ['09:00', '9:00 AM'], ['10:00', '10:00 AM'], ['11:00', '11:00 AM'],
-    ['14:00', '2:00 PM'], ['15:00', '3:00 PM'], ['16:00', '4:00 PM'],
-];
 
 import './ReschedulesPage.css';
 
@@ -22,56 +18,79 @@ const PROPOSAL_STATUS_MAP = {
 export function ReschedulesPage() {
     const navigate = useNavigate();
     const { toasts, showToast } = useToast();
-    const [pending, setPending] = useState([]);
-    const [history, setHistory] = useState([]);
-    const [loading, setLoading] = useState(true);
     // Detalle de propuesta (modal) + tercera acción del cliente: elegir nueva fecha (supera la propuesta).
     const [detail, setDetail] = useState(null);
     const [detailOpen, setDetailOpen] = useState(false);
-    const [acting, setActing] = useState(false);
     const [freeMode, setFreeMode] = useState(false);
     const [freeDate, setFreeDate] = useState('');
     const [freeTime, setFreeTime] = useState('09:00');
 
-    const fetchProposals = useCallback(async () => {
-        setLoading(true);
-        try {
+    // Propuestas recibidas (M46: React Query; una query hace el Promise.all, refetch() refresca).
+    const proposalsQuery = useQuery({
+        queryKey: ['client-proposals'],
+        queryFn: async () => {
             const [pendingRes, historyRes] = await Promise.all([
                 proposalApi.getReceived({ page: 0, size: 20, statuses: 'PENDING' }),
                 proposalApi.getReceived({ page: 0, size: 50 }),
             ]);
-            setPending(pendingRes.content ?? []);
-            setHistory((historyRes.content ?? []).filter(p => p.status !== 'PENDING'));
-        } catch {
-            showToast('No se pudieron cargar las propuestas', 'danger');
-        } finally {
-            setLoading(false);
-        }
-    }, [showToast]);
+            return {
+                pending: pendingRes.content ?? [],
+                history: (historyRes.content ?? []).filter(p => p.status !== 'PENDING'),
+            };
+        },
+    });
+    const pending = proposalsQuery.data?.pending ?? [];
+    const history = proposalsQuery.data?.history ?? [];
+    const loading = proposalsQuery.isPending;
 
-    useEffect(() => { fetchProposals(); }, [fetchProposals]);
-
-    const handleAccept = async (proposal) => {
-        try {
-            await proposalApi.acceptProposal(proposal.proposalId);
-            showToast('Propuesta aceptada. Servicio reprogramado', 'success');
-            setDetailOpen(false);
-            fetchProposals();
-        } catch (err) {
-            showToast(err.message || 'No se pudo aceptar la propuesta', 'danger');
-        }
+    // M49: acciones de propuestas con useMutation + optimista. La caché ['client-proposals'] es
+    // {pending, history}; al aceptar/rechazar/superar, la propuesta se mueve de pending a history con su
+    // nuevo estado (onMutate), se revierte si falla (onError) y se reconcilia con el servidor (onSettled).
+    const queryClient = useQueryClient();
+    const moveToHistory = (proposalId, status) => {
+        queryClient.setQueryData(['client-proposals'], (old) => {
+            if (!old) return old;
+            const p = old.pending.find((x) => x.proposalId === proposalId);
+            return {
+                pending: old.pending.filter((x) => x.proposalId !== proposalId),
+                history: p ? [{ ...p, status }, ...old.history] : old.history,
+            };
+        });
     };
-
-    const handleReject = async (proposal) => {
-        try {
-            await proposalApi.rejectProposal(proposal.proposalId);
-            showToast('Propuesta rechazada', 'success');
-            setDetailOpen(false);
-            fetchProposals();
-        } catch (err) {
-            showToast(err.message || 'No se pudo rechazar la propuesta', 'danger');
-        }
+    const beginOptimistic = async (proposalId, status) => {
+        await queryClient.cancelQueries({ queryKey: ['client-proposals'] });
+        const snapshot = queryClient.getQueryData(['client-proposals']);
+        moveToHistory(proposalId, status);
+        return { snapshot };
     };
+    const rollback = (ctx) => { if (ctx && ctx.snapshot !== undefined) queryClient.setQueryData(['client-proposals'], ctx.snapshot); };
+    const reconcile = () => queryClient.invalidateQueries({ queryKey: ['client-proposals'] });
+
+    const acceptMutation = useMutation({
+        mutationFn: (proposalId) => proposalApi.acceptProposal(proposalId),
+        onMutate: (proposalId) => beginOptimistic(proposalId, 'ACCEPTED'),
+        onError: (err, _id, ctx) => { rollback(ctx); showToast(err.message || 'No se pudo aceptar la propuesta', 'danger'); },
+        onSuccess: () => { setDetailOpen(false); showToast('Propuesta aceptada. Servicio reprogramado', 'success'); },
+        onSettled: reconcile,
+    });
+    const rejectMutation = useMutation({
+        mutationFn: (proposalId) => proposalApi.rejectProposal(proposalId),
+        onMutate: (proposalId) => beginOptimistic(proposalId, 'REJECTED'),
+        onError: (err, _id, ctx) => { rollback(ctx); showToast(err.message || 'No se pudo rechazar la propuesta', 'danger'); },
+        onSuccess: () => { setDetailOpen(false); showToast('Propuesta rechazada', 'success'); },
+        onSettled: reconcile,
+    });
+    const freeRescheduleMutation = useMutation({
+        mutationFn: ({ requestId, newDate }) => requestApi.rescheduleRequest(requestId, { newDate }),
+        onMutate: () => beginOptimistic(detail?.proposalId, 'SUPERSEDED'),
+        onError: (err, _v, ctx) => { rollback(ctx); showToast(err.message || 'No se pudo reprogramar', 'danger'); },
+        onSuccess: () => { setDetailOpen(false); showToast('Elegiste una nueva fecha; la propuesta fue superada', 'success'); },
+        onSettled: reconcile,
+    });
+    const acting = acceptMutation.isPending || rejectMutation.isPending || freeRescheduleMutation.isPending;
+
+    const handleAccept = (proposal) => acceptMutation.mutate(proposal.proposalId);
+    const handleReject = (proposal) => rejectMutation.mutate(proposal.proposalId);
 
     const openDetail = (proposalId) => {
         setDetail(null);
@@ -86,19 +105,9 @@ export function ReschedulesPage() {
 
     // Tercera vía: el cliente elige libremente una nueva fecha. rescheduleRequest crea una nueva
     // solicitud y "supera" (SUPERSEDED) la propuesta pendiente del oferente.
-    const handleFreeReschedule = async () => {
+    const handleFreeReschedule = () => {
         if (!detail || !freeDate) return;
-        setActing(true);
-        try {
-            await requestApi.rescheduleRequest(detail.requestId, { newDate: `${freeDate}T${freeTime}:00` });
-            showToast('Elegiste una nueva fecha; la propuesta fue superada', 'success');
-            setDetailOpen(false);
-            fetchProposals();
-        } catch (err) {
-            showToast(err.message || 'No se pudo reprogramar', 'danger');
-        } finally {
-            setActing(false);
-        }
+        freeRescheduleMutation.mutate({ requestId: detail.requestId, newDate: `${freeDate}T${freeTime}:00` });
     };
 
     return (
@@ -229,9 +238,7 @@ export function ReschedulesPage() {
                                     </div>
                                     <div className="input-group">
                                         <label className="label">Nueva hora</label>
-                                        <select className="input" value={freeTime} onChange={(e) => setFreeTime(e.target.value)}>
-                                            {TIME_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                                        </select>
+                                        <input type="time" className="input" value={freeTime} onChange={(e) => setFreeTime(e.target.value)} />
                                     </div>
                                     <div style={{ display: 'flex', gap: '8px' }}>
                                         <button className="btn btn-ghost btn-full" onClick={() => setFreeMode(false)}>Volver</button>

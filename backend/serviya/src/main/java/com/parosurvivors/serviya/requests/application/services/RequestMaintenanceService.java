@@ -12,6 +12,7 @@ import com.parosurvivors.serviya.requests.domain.RequestStatus;
 import com.parosurvivors.serviya.requests.domain.RescheduleProposal;
 import com.parosurvivors.serviya.requests.domain.ServiceRequest;
 import com.parosurvivors.serviya.shared.events.application.ports.output.DomainEventPublisherPort;
+import com.parosurvivors.serviya.shared.events.domain.DomainEventIds;
 import com.parosurvivors.serviya.shared.events.domain.RequestStatusChangedEvent;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -150,6 +151,7 @@ public class RequestMaintenanceService implements RequestMaintenanceServicePort 
                 request.getOffererId(),
                 request.getServiceId(),
                 previous != null ? previous.name() : null,
-                request.getStatus() != null ? request.getStatus().name() : null));
+                request.getStatus() != null ? request.getStatus().name() : null,
+                DomainEventIds.newId()));
     }
 }

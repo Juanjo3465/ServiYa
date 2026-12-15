@@ -21,6 +21,9 @@ public interface UserCommandApi {
 
     void unbanUser(Long userId);
 
+    /** M27: marca el correo del usuario como verificado (alta por admin, de confianza). Idempotente. */
+    void markEmailVerified(Long userId);
+
     void assignRole(Long userId, String roleName);
 
     void revokeRole(Long userId, String roleName);

@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.users.application.services;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,6 +21,7 @@ import com.parosurvivors.serviya.users.application.dto.command.RegisterUserComma
 import com.parosurvivors.serviya.users.application.dto.result.AuthResult;
 import com.parosurvivors.serviya.users.application.dto.result.IssuedToken;
 import com.parosurvivors.serviya.users.domain.RoleName;
+import com.parosurvivors.serviya.users.application.ports.input.EmailVerificationServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.PasswordResetTokenServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.SessionRevocationServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.TokenSessionServicePort;
@@ -28,6 +30,8 @@ import com.parosurvivors.serviya.users.application.ports.input.UserRoleServicePo
 import com.parosurvivors.serviya.users.application.ports.input.UserServicePort;
 import com.parosurvivors.serviya.users.application.ports.output.ResetLinkPort;
 import com.parosurvivors.serviya.users.application.ports.output.TokenProviderPort;
+import com.parosurvivors.serviya.users.application.ports.output.VerifyLinkPort;
+import com.parosurvivors.serviya.users.application.dto.result.IssuedVerificationToken;
 import com.parosurvivors.serviya.users.application.ports.output.UserPersistencePort;
 import com.parosurvivors.serviya.users.application.ports.output.UserReadPort;
 import com.parosurvivors.serviya.users.application.dto.command.ConfirmPasswordResetCommand;
@@ -58,6 +62,7 @@ class UserAuthenticationServiceTest {
     @Mock UserServicePort userServicePort;
     @Mock UserCreationServicePort userCreationServicePort;
     @Mock PasswordResetTokenServicePort passwordResetTokenServicePort;
+    @Mock EmailVerificationServicePort emailVerificationServicePort;
     @Mock UserReadPort userReadPort;
     @Mock UserPersistencePort userPersistencePort;
     @Mock NotificationCommandApi notificationCommandApi;
@@ -66,6 +71,7 @@ class UserAuthenticationServiceTest {
     @Mock TokenProviderPort tokenProvider;
     @Mock TokenSessionServicePort tokenSessionService;
     @Mock ResetLinkPort resetLinkPort;
+    @Mock VerifyLinkPort verifyLinkPort;
     @Mock SessionRevocationServicePort sessionRevocationService;
     @Mock com.parosurvivors.serviya.shared.audit.SecurityAuditServicePort auditService;
 
@@ -99,7 +105,7 @@ class UserAuthenticationServiceTest {
         when(userReadPort.findByEmail("user@example.com")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.login(command)).isInstanceOf(UnauthorizedException.class);
-        verify(tokenProvider, never()).issue(anyLong(), anyList());
+        verify(tokenProvider, never()).issue(anyLong(), anyList(), anyBoolean());
     }
 
     @Test
@@ -118,7 +124,7 @@ class UserAuthenticationServiceTest {
         when(passwordEncoder.matches("raw-password", "$2a$hash")).thenReturn(true);
 
         assertThatThrownBy(() -> service.login(command)).isInstanceOf(UnauthorizedException.class);
-        verify(tokenProvider, never()).issue(anyLong(), anyList());
+        verify(tokenProvider, never()).issue(anyLong(), anyList(), anyBoolean());
     }
 
     @Test
@@ -129,7 +135,7 @@ class UserAuthenticationServiceTest {
         when(passwordEncoder.matches("raw-password", "$2a$hash")).thenReturn(true);
 
         assertThatThrownBy(() -> service.login(command)).isInstanceOf(UnauthorizedException.class);
-        verify(tokenProvider, never()).issue(anyLong(), anyList());
+        verify(tokenProvider, never()).issue(anyLong(), anyList(), anyBoolean());
     }
 
     private RegisterUserCommand registerCommand(String role) {
@@ -155,6 +161,11 @@ class UserAuthenticationServiceTest {
         when(tokenSessionService.startSession(eq(5L), anyList()))
                 .thenReturn(new AuthResult("jwt", 5L, List.of(RoleName.CLIENT),
                         LocalDateTime.now().plusMinutes(15), "refresh-raw", LocalDateTime.now().plusDays(30)));
+        // M27: el registro, tras crear la cuenta, dispara el envío del enlace de verificación de correo.
+        when(emailVerificationServicePort.createToken(5L))
+                .thenReturn(new IssuedVerificationToken("raw-verify", LocalDateTime.now().plusHours(24)));
+        when(verifyLinkPort.buildVerificationLink("raw-verify"))
+                .thenReturn("http://localhost:5173/verify-email?token=raw-verify");
 
         AuthResult result = service.register(registerCommand("CLIENT"));
 

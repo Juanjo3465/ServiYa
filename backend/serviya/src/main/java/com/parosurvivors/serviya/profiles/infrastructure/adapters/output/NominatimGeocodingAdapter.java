@@ -34,6 +34,7 @@ public class NominatimGeocodingAdapter implements GeocodingPort {
 
     private final WebClient webClient;
     private final ObjectMapper objectMapper;
+    private final GeocodingCacheSupport geocodingCacheSupport;
 
     @Value("${app.geocoding.nominatim.base-url:https://nominatim.openstreetmap.org}")
     private String baseUrl;
@@ -50,15 +51,29 @@ public class NominatimGeocodingAdapter implements GeocodingPort {
     @Override
     public Optional<CoordinatesResult> geocode(String addressLine, String city) {
         if (!enabled) {
-            log.debug("Geocoding está deshabilitado, devolviendo vacío para: {} {}", addressLine, city);
+            log.debug("Geocoding está deshabilitado, devolviendo vacío");
             return Optional.empty();
         }
 
+        CachedGeocodeResult cached = geocodingCacheSupport.resolve(
+                addressLine, city, () -> fetchFromNominatim(addressLine, city));
+        if (cached == null || !cached.found() || cached.coordinates() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(cached.coordinates());
+    }
+
+    /**
+     * Consulta Nominatim: devuelve {@link CachedGeocodeResult#of} si encuentra coordenadas,
+     * {@link CachedGeocodeResult#notFound()} si Nominatim responde 200 vacío (negative caching),
+     * o {@code null} ante error de red/HTTP transitorio (NO se cachea gracias a {@code disableCachingNullValues()}).
+     */
+    private CachedGeocodeResult fetchFromNominatim(String addressLine, String city) {
         String query = addressLine + ", " + city;
         String encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8);
         String url = baseUrl + "/search?q=" + encodedQuery + "&format=json&limit=1&addressdetails=1";
 
-        log.debug("Geocodificando dirección: {} (URL: {})", query, url);
+        log.debug("Geocodificando dirección en Nominatim (hash={})", GeocodingCacheSupport.hashKey(addressLine, city));
 
         try {
             JsonNode response = webClient.get()
@@ -69,30 +84,34 @@ public class NominatimGeocodingAdapter implements GeocodingPort {
                     .bodyToMono(JsonNode.class)
                     .timeout(Duration.ofSeconds(timeoutSeconds))
                     .onErrorResume(WebClientResponseException.class, ex -> {
-                        log.warn("Error HTTP al geocodificar '{}': {} - {}", query, ex.getStatusCode(), ex.getResponseBodyAsString());
+                        log.warn("Error HTTP al geocodificar: {} - {}", ex.getStatusCode(), ex.getResponseBodyAsString());
                         return Mono.empty();
                     })
                     .onErrorResume(Exception.class, ex -> {
-                        log.warn("Error al geocodificar '{}': {}", query, ex.getMessage());
+                        log.warn("Error al geocodificar: {}", ex.getMessage());
                         return Mono.empty();
                     })
                     .block();
 
-            if (response != null && response.isArray() && response.size() > 0) {
+            if (response == null) {
+                return null; // error transitorio de red/HTTP → no cachear
+            }
+
+            if (response.isArray() && response.size() > 0) {
                 JsonNode firstResult = response.get(0);
                 BigDecimal latitude = new BigDecimal(firstResult.get("lat").asText());
                 BigDecimal longitude = new BigDecimal(firstResult.get("lon").asText());
 
-                log.debug("Geocodificación exitosa para '{}': lat={}, lon={}", query, latitude, longitude);
-                return Optional.of(new CoordinatesResult(latitude, longitude));
+                log.debug("Geocodificación exitosa: lat={}, lon={}", latitude, longitude);
+                return CachedGeocodeResult.of(new CoordinatesResult(latitude, longitude));
             }
 
-            log.debug("No se encontraron resultados para: {}", query);
-            return Optional.empty();
+            log.debug("No se encontraron resultados en Nominatim (negative cache)");
+            return CachedGeocodeResult.notFound();
 
         } catch (Exception e) {
-            log.error("Error inesperado al geocodificar '{}': {}", query, e.getMessage(), e);
-            return Optional.empty();
+            log.error("Error inesperado al geocodificar: {}", e.getMessage(), e);
+            return null; // error transitorio → no cachear
         }
     }
 }

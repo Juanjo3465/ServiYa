@@ -29,6 +29,9 @@ public interface ServiceRequestReadPort {
     // --- Finds de dominio ---
     Optional<ServiceRequest> findById(Long id);
 
+    /** Todas las solicitudes. Lo usa el backfill de conversaciones del chat (CHAT-1, one-shot). */
+    List<ServiceRequest> findAll();
+
     List<ServiceRequest> findByClientId(Long clientId);
 
     List<ServiceRequest> findByOffererId(Long offererId);

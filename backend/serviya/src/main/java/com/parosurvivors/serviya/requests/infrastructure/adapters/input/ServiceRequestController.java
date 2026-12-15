@@ -11,8 +11,10 @@ import com.parosurvivors.serviya.requests.infrastructure.dto.response.ServiceReq
 import com.parosurvivors.serviya.requests.infrastructure.dto.response.ServiceRequestResponse;
 import com.parosurvivors.serviya.requests.infrastructure.dto.response.ServiceRequestSummaryResponse;
 import com.parosurvivors.serviya.requests.infrastructure.mappers.ServiceRequestWebMapper;
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
+import com.parosurvivors.serviya.shared.security.RequiresVerifiedEmail;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -93,6 +95,8 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests")
     @RateLimit("request-write")
+    @Idempotent
+    @RequiresVerifiedEmail
     public ResponseEntity<ServiceRequestResponse> createRequest(@Valid @RequestBody CreateServiceRequestForm form) {
         ServiceRequestResponse response = mapper.toResponse(
                 commandService.createRequest(mapper.toCommand(form, CurrentUser.id())));
@@ -102,6 +106,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests/{id}/accept")
     @RateLimit("request-write")
+    @Idempotent
     public ResponseEntity<Void> acceptRequest(@PathVariable Long id) {
         commandService.acceptRequest(id, CurrentUser.id());
         return ResponseEntity.noContent().build();
@@ -110,6 +115,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests/{id}/reject")
     @RateLimit("request-write")
+    @Idempotent
     public ResponseEntity<Void> rejectRequest(@PathVariable Long id) {
         commandService.rejectRequest(id, CurrentUser.id());
         return ResponseEntity.noContent().build();
@@ -118,6 +124,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests/{id}/cancel")
     @RateLimit("request-write")
+    @Idempotent
     public ResponseEntity<Void> cancelRequest(@PathVariable Long id) {
         commandService.cancelRequest(id, CurrentUser.id());
         return ResponseEntity.noContent().build();
@@ -126,6 +133,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests/{id}/mark-completed")
     @RateLimit("request-write")
+    @Idempotent
     public ResponseEntity<Void> markCompleted(@PathVariable Long id) {
         commandService.markAsPresumablyCompleted(id, CurrentUser.id());
         return ResponseEntity.noContent().build();
@@ -134,6 +142,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests/{id}/confirm-completion")
     @RateLimit("request-write")
+    @Idempotent
     public ResponseEntity<Void> confirmCompletion(@PathVariable Long id) {
         commandService.confirmCompletion(id, CurrentUser.id());
         return ResponseEntity.noContent().build();
@@ -142,6 +151,7 @@ public class ServiceRequestController implements ServiceRequestApi {
     @Override
     @PostMapping("/api/v1/service-requests/{id}/reschedule")
     @RateLimit("request-write")
+    @Idempotent
     public ResponseEntity<ServiceRequestResponse> rescheduleRequest(@PathVariable Long id,
                                                                     @Valid @RequestBody RescheduleRequestForm form) {
         ServiceRequestResponse response = mapper.toResponse(

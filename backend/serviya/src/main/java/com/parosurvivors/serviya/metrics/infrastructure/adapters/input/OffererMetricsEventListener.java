@@ -7,6 +7,7 @@ import com.parosurvivors.serviya.shared.events.domain.RescheduleProposalCreatedE
 import com.parosurvivors.serviya.shared.events.domain.ServiceFeedbackRevertedEvent;
 import com.parosurvivors.serviya.shared.events.domain.ServiceFeedbackSubmittedEvent;
 import com.parosurvivors.serviya.shared.events.domain.TagRef;
+import com.parosurvivors.serviya.shared.events.infrastructure.inbox.EventInbox;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -22,37 +23,43 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @RequiredArgsConstructor
 public class OffererMetricsEventListener {
 
+    private static final String CONSUMER = "offerer-metrics";
+
     private final OffererMetricsServicePort offererMetricsServicePort;
+    private final EventInbox eventInbox;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackSubmitted(ServiceFeedbackSubmittedEvent event) {
         int positive = countPositive(event.tags());
         int negative = size(event.tags()) - positive;
-        offererMetricsServicePort.applyServiceFeedbackSubmitted(
-                event.offererId(), event.rating(), event.hasComment(), positive, negative);
+        eventInbox.runOnce(CONSUMER, event.eventId(), () -> offererMetricsServicePort.applyServiceFeedbackSubmitted(
+                event.offererId(), event.rating(), event.hasComment(), positive, negative));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackReverted(ServiceFeedbackRevertedEvent event) {
         int positive = countPositive(event.tags());
         int negative = size(event.tags()) - positive;
-        offererMetricsServicePort.applyServiceFeedbackReverted(
-                event.offererId(), event.rating(), event.hasComment(), positive, negative);
+        eventInbox.runOnce(CONSUMER, event.eventId(), () -> offererMetricsServicePort.applyServiceFeedbackReverted(
+                event.offererId(), event.rating(), event.hasComment(), positive, negative));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onRequestStatusChanged(RequestStatusChangedEvent event) {
-        offererMetricsServicePort.applyRequestStatusChanged(event.offererId(), event.newStatus());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> offererMetricsServicePort.applyRequestStatusChanged(event.offererId(), event.newStatus()));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onRequestCreated(RequestCreatedEvent event) {
-        offererMetricsServicePort.incrementRequestsReceived(event.offererId());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> offererMetricsServicePort.incrementRequestsReceived(event.offererId()));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onRescheduleProposalCreated(RescheduleProposalCreatedEvent event) {
-        offererMetricsServicePort.incrementRescheduleProposalsSent(event.offererId());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> offererMetricsServicePort.incrementRescheduleProposalsSent(event.offererId()));
     }
 
     private int countPositive(List<TagRef> tags) {

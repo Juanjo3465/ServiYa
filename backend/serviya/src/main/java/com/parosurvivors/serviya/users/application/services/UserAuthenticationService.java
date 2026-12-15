@@ -13,7 +13,9 @@ import com.parosurvivors.serviya.users.application.dto.command.RequestPasswordRe
 import com.parosurvivors.serviya.users.application.dto.result.AuthResult;
 import com.parosurvivors.serviya.users.application.dto.result.IssuedResetToken;
 import com.parosurvivors.serviya.users.application.dto.result.IssuedToken;
+import com.parosurvivors.serviya.users.application.dto.result.IssuedVerificationToken;
 import com.parosurvivors.serviya.users.application.dto.result.TokenValidationResult;
+import com.parosurvivors.serviya.users.application.ports.input.EmailVerificationServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.PasswordResetTokenServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.SessionRevocationServicePort;
 import com.parosurvivors.serviya.users.application.ports.input.TokenSessionServicePort;
@@ -23,6 +25,8 @@ import com.parosurvivors.serviya.users.application.ports.input.UserRoleServicePo
 import com.parosurvivors.serviya.users.application.ports.input.UserServicePort;
 import com.parosurvivors.serviya.users.application.ports.output.ResetLinkPort;
 import com.parosurvivors.serviya.users.application.ports.output.TokenProviderPort;
+import com.parosurvivors.serviya.users.application.ports.output.VerifyLinkPort;
+import com.parosurvivors.serviya.users.domain.EmailVerificationToken;
 import com.parosurvivors.serviya.users.application.ports.output.UserPersistencePort;
 import com.parosurvivors.serviya.users.application.ports.output.UserReadPort;
 import com.parosurvivors.serviya.users.domain.PasswordResetToken;
@@ -51,6 +55,7 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
     private final UserServicePort userServicePort;
     private final UserCreationServicePort userCreationServicePort;
     private final PasswordResetTokenServicePort passwordResetTokenServicePort;
+    private final EmailVerificationServicePort emailVerificationServicePort;
     private final UserReadPort userReadPort;
     private final UserPersistencePort userPersistencePort;
     private final NotificationCommandApi notificationCommandApi;
@@ -59,6 +64,7 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
     private final TokenProviderPort tokenProvider;
     private final TokenSessionServicePort tokenSessionService;
     private final ResetLinkPort resetLinkPort;
+    private final VerifyLinkPort verifyLinkPort;
     /** Cierre total de sesión (familias de refresh + min_iat) al confirmar el reset de contraseña (P2.5). */
     private final SessionRevocationServicePort sessionRevocationService;
     private final com.parosurvivors.serviya.shared.audit.SecurityAuditServicePort auditService;
@@ -130,6 +136,8 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
                 created.getId(),
                 Set.of(Channel.INTERNAL, Channel.EMAIL),
                 Map.of()));
+        // M27: enlace de verificación de email (el correo arranca sin verificar).
+        sendVerificationLink(created.getId());
         return tokenSessionService.startSession(created.getId(), created.getRoles());
     }
 
@@ -241,6 +249,59 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
                 Map.of()));
     }
 
+    /**
+     * M27: confirma la verificación de email. Consume el token (valida + quema), carga el usuario por el
+     * {@code userId} del token (jamás del cliente) y marca su correo como verificado. Todo en una
+     * transacción: si algo falla tras consumir el token, el consumo se revierte y el enlace sigue sirviendo.
+     */
+    @Override
+    @Transactional
+    public void verifyEmail(String rawToken) {
+        EmailVerificationToken token = emailVerificationServicePort.consumeToken(rawToken);
+        User user = userReadPort.findById(token.getUserId())
+                .filter(candidate -> !candidate.isDeleted())
+                .orElseThrow(() -> new InvalidStateException(
+                        EmailVerificationServicePort.GENERIC_INVALID_TOKEN_MESSAGE));
+        if (user.isEmailVerified()) {
+            return; // ya estaba verificado (p. ej. doble clic en el enlace): nada que hacer
+        }
+        user.verifyEmail();
+        userPersistencePort.update(user);
+    }
+
+    /**
+     * M27: reenvía el correo de verificación al usuario autenticado. Si ya está verificado, no-op silencioso.
+     * Las cuentas eliminadas/baneadas se ignoran (no deberían llegar aquí: es un endpoint autenticado).
+     */
+    @Override
+    @Transactional
+    public void resendVerificationEmail(Long userId) {
+        userReadPort.findById(userId)
+                .filter(user -> !user.isBanned() && !user.isDeleted())
+                .filter(user -> !user.isEmailVerified())
+                .ifPresent(user -> sendVerificationLink(user.getId()));
+    }
+
+    /** Emite el token de verificación, arma el enlace del frontend y encola el correo (solo EMAIL). */
+    private void sendVerificationLink(Long userId) {
+        IssuedVerificationToken issued = emailVerificationServicePort.createToken(userId);
+        String verifyLink = verifyLinkPort.buildVerificationLink(issued.rawToken());
+        long minutesValid = Math.max(1, Duration.between(LocalDateTime.now(), issued.expiresAt()).toMinutes());
+        long hoursValid = Math.max(1, minutesValid / 60);
+
+        // El enlace viaja en protectedData (NO se persiste: el token nunca toca la tabla notifications).
+        notificationCommandApi.notify(new NotificationCommand(
+                userId,
+                "email_verification",
+                "Verifica tu correo",
+                "Confirma tu dirección de correo para completar la configuración de tu cuenta de ServiYa. "
+                        + "El enlace vence en " + hoursValid + " horas.",
+                "USER",
+                userId,
+                Set.of(Channel.EMAIL),
+                Map.of("actionUrl", verifyLink, "actionLabel", "Verificar mi correo")));
+    }
+
     /** Emite el token, arma el enlace (URL de configuración del backend) y encola el correo. */
     private void sendPasswordResetLink(User user) {
         IssuedResetToken issued = passwordResetTokenServicePort.createToken(user.getId());
@@ -280,7 +341,11 @@ public class UserAuthenticationService implements UserAuthenticationServicePort 
      * de refresh (la familia actual sigue; el refresh releerá los roles nuevos en su próxima rotación).
      */
     private AuthResult toAuthResult(Long userId, List<RoleName> roles) {
-        IssuedToken issued = tokenProvider.issue(userId, roles);
+        // M27: el claim email_verified sale del estado actual en BD.
+        boolean emailVerified = userReadPort.findById(userId)
+                .map(User::isEmailVerified)
+                .orElse(false);
+        IssuedToken issued = tokenProvider.issue(userId, roles, emailVerified);
         return new AuthResult(issued.token(), userId, roles, issued.expiresAt(), null, null);
     }
 }

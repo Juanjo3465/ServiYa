@@ -43,4 +43,18 @@ public interface UserAuthenticationServicePort {
     void validatePasswordResetToken(String rawToken);
 
     void confirmPasswordReset(ConfirmPasswordResetCommand command);
+
+    /**
+     * M27: confirma la verificación de email consumiendo el token del enlace. El {@code userId} sale del
+     * token encontrado, nunca del cliente.
+     *
+     * @throws com.parosurvivors.serviya.shared.exceptions.InvalidStateException si el enlace ya no sirve
+     */
+    void verifyEmail(String rawToken);
+
+    /**
+     * M27: reenvía el correo de verificación al usuario autenticado. Si su correo ya está verificado es
+     * un no-op silencioso (idempotente); si no, emite un token nuevo (quema los previos) y encola el correo.
+     */
+    void resendVerificationEmail(Long userId);
 }

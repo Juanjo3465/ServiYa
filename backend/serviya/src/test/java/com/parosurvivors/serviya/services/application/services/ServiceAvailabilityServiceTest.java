@@ -2,6 +2,8 @@ package com.parosurvivors.serviya.services.application.services;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
+import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -11,6 +13,8 @@ import com.parosurvivors.serviya.services.application.dto.command.CreateServiceA
 import com.parosurvivors.serviya.services.application.dto.command.UpdateServiceAvailabilityCommand;
 import com.parosurvivors.serviya.services.application.ports.output.ServiceAvailabilityPersistencePort;
 import com.parosurvivors.serviya.services.domain.ServiceAvailability;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
+import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,7 +67,7 @@ class ServiceAvailabilityServiceTest {
                 SERVICE_ID, (byte) 7, LocalTime.of(8, 0), LocalTime.of(17, 0), true);
 
         assertThatThrownBy(() -> service.create(command))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("weekDay");
 
         verify(persistencePort, never()).save(any());
@@ -75,7 +79,7 @@ class ServiceAvailabilityServiceTest {
                 SERVICE_ID, (byte) 1, LocalTime.of(17, 0), LocalTime.of(8, 0), true);
 
         assertThatThrownBy(() -> service.create(command))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("Rango");
 
         verify(persistencePort, never()).save(any());
@@ -87,7 +91,7 @@ class ServiceAvailabilityServiceTest {
                 null, (byte) 1, LocalTime.of(8, 0), LocalTime.of(17, 0), true);
 
         assertThatThrownBy(() -> service.create(command))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("serviceId");
 
         verify(persistencePort, never()).save(any());
@@ -139,7 +143,7 @@ class ServiceAvailabilityServiceTest {
         when(persistencePort.findById(99L)).thenReturn(null);
 
         assertThatThrownBy(() -> service.update(command))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Disponibilidad no encontrada");
 
         verify(persistencePort, never()).update(any());
@@ -154,7 +158,7 @@ class ServiceAvailabilityServiceTest {
         when(persistencePort.findById(AVAILABILITY_ID)).thenReturn(existing);
 
         assertThatThrownBy(() -> service.update(command))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("weekDay");
 
         verify(persistencePort, never()).update(any());

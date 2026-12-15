@@ -14,6 +14,7 @@ import com.parosurvivors.serviya.admin.infrastructure.dto.response.UserAdminDeta
 import com.parosurvivors.serviya.admin.infrastructure.dto.response.UserRoleAssignmentResponse;
 import com.parosurvivors.serviya.admin.infrastructure.dto.response.UserSummaryResponse;
 import com.parosurvivors.serviya.admin.infrastructure.mappers.AdminWebMapper;
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import com.parosurvivors.serviya.users.api.UserQueryApi;
 import com.parosurvivors.serviya.users.api.dto.UserSearchCriteria;
@@ -68,6 +69,7 @@ public class AdminController implements AdminApi {
 
     @Override
     @PostMapping("/users")
+    @Idempotent
     public ResponseEntity<UserSummaryResponse> createUserByAdmin(@Valid @RequestBody CreateUserByAdminForm form) {
         var created = adminService.createUserByAdmin(mapper.toCommand(form, CurrentUser.id()));
         return ResponseEntity.status(HttpStatus.CREATED).body(mapper.toResponse(created));
@@ -75,6 +77,7 @@ public class AdminController implements AdminApi {
 
     @Override
     @PostMapping("/users/{id}/ban")
+    @Idempotent
     public ResponseEntity<Void> banUser(@PathVariable Long id, @Valid @RequestBody BanUserForm form) {
         adminService.banUser(CurrentUser.id(), id, form.reason());
         return ResponseEntity.noContent().build();
@@ -82,6 +85,7 @@ public class AdminController implements AdminApi {
 
     @Override
     @PostMapping("/users/{id}/unban")
+    @Idempotent
     public ResponseEntity<Void> unbanUser(@PathVariable Long id) {
         adminService.unbanUser(CurrentUser.id(), id);
         return ResponseEntity.noContent().build();
@@ -118,6 +122,7 @@ public class AdminController implements AdminApi {
 
     @Override
     @PostMapping("/users/{id}/roles")
+    @Idempotent
     public ResponseEntity<Void> grantRoleByAdmin(@PathVariable Long id, @Valid @RequestBody GrantRoleForm form) {
         adminService.grantRoleByAdmin(CurrentUser.id(), id, form.role());
         return ResponseEntity.noContent().build();

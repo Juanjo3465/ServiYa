@@ -22,5 +22,8 @@ public interface UserReadPort {
 
     boolean existsByEmail(String email);
 
+    /** Ids de usuarios baneados y no borrados. Lo usa el backfill de suspensiones del chat (CHAT-1). */
+    java.util.List<Long> findBannedUserIds();
+
     Page<UserSummaryItem> searchUsers(SearchUsersQuery query, Integer roleId, Pageable pageable);
 }

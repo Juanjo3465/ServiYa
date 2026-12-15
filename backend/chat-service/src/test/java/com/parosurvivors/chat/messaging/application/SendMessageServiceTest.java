@@ -199,7 +199,7 @@ class SendMessageServiceTest {
     @Test
     void si_se_supera_el_limite_de_envio_se_rechaza_y_no_se_guarda() {
         rateLimiter.allow = false;
-        assertThatThrownBy(() -> send(CLIENT, "a", "Hola")).extracting("code").isEqualTo("CHAT_RATE_LIMITED");
+        assertThatThrownBy(() -> send(CLIENT, "a", "Hola")).extracting("code").isEqualTo("RATE_LIMITED");
         assertThat(messages.store).isEmpty();
     }
 

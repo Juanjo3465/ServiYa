@@ -9,6 +9,8 @@ import com.parosurvivors.serviya.reports.api.ReportCommandApi;
 import com.parosurvivors.serviya.reports.api.ReportQueryApi;
 import com.parosurvivors.serviya.reports.api.dto.ReportSummarySnapshot;
 import com.parosurvivors.serviya.requests.api.RequestCommandApi;
+import com.parosurvivors.serviya.shared.audit.AuditEventType;
+import com.parosurvivors.serviya.shared.audit.SecurityAuditServicePort;
 import com.parosurvivors.serviya.shared.contract.ReportActions;
 import com.parosurvivors.serviya.shared.contract.ReportTypes;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
@@ -38,6 +40,8 @@ public class ModerationService implements ModerationServicePort {
     private final NotificationCommandApi notificationCommandApi;
     /** B5: anti auto-accion y guard de ultimo admin activo. */
     private final AdminActionGuard adminActionGuard;
+    /** M28: audit log transversal de acciones de moderación. */
+    private final SecurityAuditServicePort auditService;
 
     @Override
     @Transactional
@@ -55,6 +59,8 @@ public class ModerationService implements ModerationServicePort {
                 null,
                 null));
         reportCommandApi.resolveReport(reportId, adminId, ReportActions.WARN);
+        auditService.recordAction(AuditEventType.MODERATION_WARN, adminId, report.reportedUserId(),
+                "REPORT", reportId, "category=" + report.category());
     }
 
     @Override
@@ -71,6 +77,8 @@ public class ModerationService implements ModerationServicePort {
                 : "reporte en tu contra (categoría \"" + report.category() + "\")";
         userCommandApi.banUser(report.reportedUserId(), finalReason);
         reportCommandApi.resolveReport(reportId, adminId, ReportActions.BAN);
+        auditService.recordAction(AuditEventType.MODERATION_BAN, adminId, report.reportedUserId(),
+                "REPORT", reportId, finalReason);
     }
 
     @Override
@@ -90,6 +98,8 @@ public class ModerationService implements ModerationServicePort {
             throw new InvalidStateException("El feedback del reporte " + reportId + " ya no existe (¿revertido?)");
         }
         reportCommandApi.resolveReport(reportId, adminId, ReportActions.REVERT_FEEDBACK);
+        auditService.recordAction(AuditEventType.MODERATION_REVERT_FEEDBACK, adminId, report.reportedUserId(),
+                "REPORT", reportId, "reportType=" + report.reportType());
     }
 
     @Override
@@ -122,12 +132,16 @@ public class ModerationService implements ModerationServicePort {
         }
         requestCommandApi.markAsNotProvided(report.requestId(), adminId);
         reportCommandApi.resolveReport(reportId, adminId, ReportActions.MARK_REQUEST_NOT_PROVIDED);
+        auditService.recordAction(AuditEventType.MODERATION_MARK_NOT_PROVIDED, adminId, report.reportedUserId(),
+                "REQUEST", report.requestId(), "reportId=" + reportId);
     }
 
     @Override
     @Transactional
     public void closeReport(Long reportId, Long adminId) {
         reportCommandApi.closeReport(reportId, adminId);
+        auditService.recordAction(AuditEventType.MODERATION_CLOSE_REPORT, adminId, null,
+                "REPORT", reportId, null);
     }
 
     private ReportSummarySnapshot requireSummary(Long reportId) {

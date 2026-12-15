@@ -1,144 +1,144 @@
-# Implementation guide: authentication centralization and identity service extraction
+# Guía de implementación: centralización de autenticación y extracción del servicio de identidad
 
-> **Purpose:** this document is the working guide to implement, by phases, the centralization of authentication in the API Gateway and the extraction of the `users` module from the monolith as an identity service.
-> It is intended to be read by people **and** by AI agents that implement the tasks.
+> **Propósito:** este documento es la guía de trabajo para implementar, por fases, la centralización de la autenticación en el API Gateway y la extracción del módulo `users` del monolito como servicio de identidad.
+> Está pensado para ser leído por personas **y** por agentes de IA que implementen las tareas.
 >
-> **How to use it:**
-> - Each phase has: objective, prerequisites, **blocking pending items** (decisions or debts that must be closed before implementing), tasks, acceptance criteria and technical notes.
-> - A phase **is not started** while it has open blocking pending items (`- [ ]`). When one is closed, it is marked `- [x]` and the decision taken is recorded on the `Decision:` line.
-> - Phases 1 to 6 are developed and tested in staging, and go to production **together** at the Phase 7 cut (big-bang). Phase 8 is a **separate and later** release.
+> **Cómo usarlo:**
+> - Cada fase tiene: objetivo, prerrequisitos, **pendientes bloqueantes** (decisiones o deudas que deben cerrarse antes de implementar), tareas, criterios de aceptación y notas técnicas.
+> - Una fase **no se empieza** mientras tenga pendientes bloqueantes abiertos (`- [ ]`). Al cerrar uno, se marca `- [x]` y se anota la decisión tomada en la línea `Decisión:`.
+> - Las fases 1 a 6 se desarrollan y prueban en staging, y salen a producción **juntas** en el corte de la Fase 7 (big-bang). La Fase 8 es un release **separado y posterior**.
 
 ---
 
-## Index
+## Índice
 
-1. [Current context](#1-current-context)
-2. [Architecture decisions taken](#2-architecture-decisions-taken)
-3. [Target architecture](#3-target-architecture)
-4. [Contracts](#4-contracts)
-5. [Rules for the AI agent](#5-rules-for-the-ai-agent)
-6. [Phase 1: New ES256 token + JWKS](#phase-1-new-es256-token--jwks)
-7. [Phase 2: Session: refresh tokens and revocation (`min_iat`)](#phase-2-session-refresh-tokens-and-revocation-min_iat)
-8. [Phase 3: API Gateway](#phase-3-api-gateway)
-9. [Phase 4: Services as standard resource servers](#phase-4-services-as-standard-resource-servers)
-10. [Phase 5: Machine identity (service to service)](#phase-5-machine-identity-service-to-service)
-11. [Phase 6: Observability, frontend and end-to-end tests](#phase-6-observability-frontend-and-end-to-end-tests)
-12. [Phase 7: Big-bang cut](#phase-7-big-bang-cut)
-13. [Phase 8: Identity service extraction](#phase-8-identity-service-extraction)
-14. [Consolidated pending register](#14-consolidated-pending-register)
+1. [Contexto actual](#1-contexto-actual)
+2. [Decisiones de arquitectura tomadas](#2-decisiones-de-arquitectura-tomadas)
+3. [Arquitectura objetivo](#3-arquitectura-objetivo)
+4. [Contratos](#4-contratos)
+5. [Reglas para el agente de IA](#5-reglas-para-el-agente-de-ia)
+6. [Fase 1: Nuevo token ES256 + JWKS](#fase-1-nuevo-token-es256--jwks)
+7. [Fase 2: Sesión: refresh tokens y revocación (`min_iat`)](#fase-2-sesión-refresh-tokens-y-revocación-min_iat)
+8. [Fase 3: API Gateway](#fase-3-api-gateway)
+9. [Fase 4: Servicios como resource servers estándar](#fase-4-servicios-como-resource-servers-estándar)
+10. [Fase 5: Identidad de máquina (servicio a servicio)](#fase-5-identidad-de-máquina-servicio-a-servicio)
+11. [Fase 6: Observabilidad, frontend y pruebas end-to-end](#fase-6-observabilidad-frontend-y-pruebas-end-to-end)
+12. [Fase 7: Corte big-bang](#fase-7-corte-big-bang)
+13. [Fase 8: Extracción del servicio de identidad](#fase-8-extracción-del-servicio-de-identidad)
+14. [Registro consolidado de pendientes](#14-registro-consolidado-de-pendientes)
 
 ---
 
-## 1. Current context
+## 1. Contexto actual
 
-**Application:** marketplace. Spring monolith with hexagonal architecture, plus an already-extracted `notifications-service` microservice. API Gateway with Spring Cloud Gateway.
+**Aplicación:** marketplace. Monolito Spring con arquitectura hexagonal, más un microservicio `notifications-service` ya extraído. API Gateway con Spring Cloud Gateway.
 
-**Problem:** the monolith and `notifications-service` each validate the token, the user and the roles on their own, with their own code. This creates inconsistencies and makes maintenance difficult.
+**Problema:** el monolito y `notifications-service` validan cada uno por su cuenta el token, el usuario y los roles, con código propio. Esto genera inconsistencias y dificulta el mantenimiento.
 
-**Current token issuance (monolith, `users` module):**
+**Emisión actual de tokens (monolito, módulo `users`):**
 
-| Element | Location | Detail |
+| Elemento | Ubicación | Detalle |
 |---|---|---|
-| Output port | `users/application/ports/output/TokenProviderPort.java:13` | `IssuedToken issue(Long userId, List<RoleName> roles);` |
-| Caller | `users/application/services/UserAuthenticationService.java:252` | Helper `toAuthResult(...)`, used by `login` (:80), `register` (:113) and `acquireRole` (:144, `@Transactional`, reissues the token after re-reading roles) |
-| Concrete issuer | `users/infrastructure/security/JwtService.java:73` | `@Component` that implements `TokenProviderPort`. **HS256**, `JWT_SECRET` secret derived with SHA-256, fail-fast on weak secrets (:48-:71) |
-| Verification (monolith) | `JwtService.resolve(String)` (:95) + `JwtAuthenticationFilter` | Validates signature and expiration and builds `UsernamePasswordAuthenticationToken` with authorities `ROLE_<NAME>` |
-| Verification (notif) | `JwtTokenVerifier` | Only verifies; does not issue |
-| Password reset | `PasswordResetTokenService` | Different mechanism (SHA-256 hash, not JWT) |
+| Puerto de salida | `users/application/ports/output/TokenProviderPort.java:13` | `IssuedToken issue(Long userId, List<RoleName> roles);` |
+| Invocador | `users/application/services/UserAuthenticationService.java:252` | Helper `toAuthResult(...)`, usado por `login` (:80), `register` (:113) y `acquireRole` (:144, `@Transactional`, reemite el token tras releer roles) |
+| Emisor concreto | `users/infrastructure/security/JwtService.java:73` | `@Component` que implementa `TokenProviderPort`. **HS256**, secreto `JWT_SECRET` derivado con SHA-256, fail-fast ante secretos débiles (:48-:71) |
+| Verificación (monolito) | `JwtService.resolve(String)` (:95) + `JwtAuthenticationFilter` | Valida firma y expiración y construye `UsernamePasswordAuthenticationToken` con authorities `ROLE_<NAME>` |
+| Verificación (notif) | `JwtTokenVerifier` | Solo verifica; no emite |
+| Reset de contraseña | `PasswordResetTokenService` | Mecanismo distinto (hash SHA-256, no JWT) |
 
-**Current token:** `sub` = userId, `roles` = `["CLIENT", ...]`, `iat`, `exp` (1 h, `JWT_EXPIRATION_MS`). No `iss`, `aud`, `jti` or `kid`. No refresh token.
+**Token actual:** `sub` = userId, `roles` = `["CLIENT", ...]`, `iat`, `exp` (1 h, `JWT_EXPIRATION_MS`). Sin `iss`, `aud`, `jti` ni `kid`. Sin refresh token.
 
-**Weaknesses that motivate the plan:**
-1. HS256 with shared secret: anyone who verifies can forge tokens.
-2. Ban and deletion are only checked at login. A banned user or a revoked role remain active for up to 1 h.
-3. Standard claims are missing (`iss`, `aud`, `jti`, `kid`).
-4. There is a verifier of its own per service, which is the source of the inconsistencies.
+**Debilidades que motivan el plan:**
+1. HS256 con secreto compartido: cualquiera que verifique puede falsificar tokens.
+2. El baneo y la eliminación solo se revisan en el login. Un usuario baneado o un rol revocado siguen activos hasta 1 h.
+3. Faltan claims estándar (`iss`, `aud`, `jti`, `kid`).
+4. Hay un verificador propio por servicio, que es la fuente de las inconsistencias.
 
 ---
 
-## 2. Architecture decisions taken
+## 2. Decisiones de arquitectura tomadas
 
-| # | Aspect | Decision | Summary |
+| # | Aspecto | Decisión | Resumen |
 |---|---|---|---|
-| 1 | Signing algorithm | **ES256 + JWKS** | Only the issuer has the private key. Verifiers use the JWKS public keys. Rotation with `kid` |
-| 2 | What to extract | **Full Users/identity** | Accounts, credentials, roles, bans, issuance, refresh and JWKS in an identity service (Phase 8) |
-| 3 | User status | **`min_iat` per user in Redis** | The gateway rejects tokens with `iat < min_iat` |
-| 4 | Expiration | **Access of 10–15 min + opaque refresh with rotation** | The refresh checks ban and current roles |
-| 5 | Token content | **`alg`, `kid`, `typ` + `iss`, `aud`, `sub`, `roles`, `iat`, `exp`, `jti`** | See [token contract](#41-access-token-jwt) |
-| 6 | Verification in services | **Spring Security resource server with JWKS** | Same configuration in gateway, monolith and notif. The own code is removed |
-| 7 | Identity propagation | **Forward the original JWT** | The services revalidate it with JWKS (defense in depth) |
-| 8 | Authorization | **Role per route ONLY at the gateway** | The gateway applies the role gate (e.g. `/admin/** → ADMIN`). The services **do NOT** verify roles: only domain rules (resource ownership/participation). Decision 2026-11-08; see row 14 (isolation + mTLS) |
-| 9 | Migration | **Big-bang** | The project **is not yet deployed to the public** (there are no real users), so the forced re-login of the cut affects no one → big-bang is the simple and correct choice; **no** HS256/ES256 dual-validation window is needed. The token cut and the identity extraction (Phase 8) go in **separate releases** |
-| 10 | Rate limiting | **Reuse the project's `RateLimiter` (not SCG's native one)** | The global `api-default` ceiling (today `GlobalRateLimitFilter` in the monolith, over `redis-coord` with Lua) **moves to the gateway** and **is removed from the monolith**. Spring Cloud Gateway's `RequestRateLimiter` is NOT used: it would be a second system (precedent **D-04**, "no two systems"). The per-endpoint quotas (`@RateLimit`: endpoints that notify / uploads / geocoding) **stay in the services** (they are domain-aware) |
-| 11 | Revocation substrate | **`min_iat` in `redis-coord` (already exists)** | Same instance as locks + rate limit, with the gateway's **own ACL user** (`render-acl.sh` pattern, D-14) and behind the **Resilience4j circuit breaker** that already protects `redis-coord`. Do not invent new resilience |
-| 12 | Error semantics | **401 = auth; 403 = authorization** | **Corrects** the project's current convention, which maps ownership/participation to **401** (debt **M10**, memory `unauthorized-maps-to-401`). It is a backend behavior change: the frontend interceptor must NOT refresh on a 403 |
-| 13 | SCG variant | **WebFlux (reactive)** — already in use | The current gateway is already `spring-cloud-starter-gateway-server-webflux`. Closes P3.2 → reactive APIs (`ReactiveRedisTemplate`, `Mono`/`Flux`) in every gateway check |
-| 14 | Service isolation | **Services unreachable from the internet + internal mTLS (future)** | Since role-per-route lives only at the gateway (#8), network exposure (P3.8) becomes a **hard security invariant**: services only accept traffic from the gateway. Compensating control for the future: **internal mTLS** gateway↔services. **Preserve this decision** |
+| 1 | Algoritmo de firma | **ES256 + JWKS** | Solo el emisor tiene la clave privada. Los verificadores usan las claves públicas del JWKS. Rotación con `kid` |
+| 2 | Qué extraer | **Users/identidad completo** | Cuentas, credenciales, roles, baneos, emisión, refresh y JWKS en un servicio de identidad (Fase 8) |
+| 3 | Estado del usuario | **`min_iat` por usuario en Redis** | El gateway rechaza tokens con `iat < min_iat` |
+| 4 | Expiración | **Access de 10–15 min + refresh opaco con rotación** | El refresh revisa baneo y roles actuales |
+| 5 | Contenido del token | **`alg`, `kid`, `typ` + `iss`, `aud`, `sub`, `roles`, `iat`, `exp`, `jti`** | Ver [contrato del token](#41-access-token-jwt) |
+| 6 | Verificación en servicios | **Spring Security resource server con JWKS** | Misma configuración en gateway, monolito y notif. Se elimina el código propio |
+| 7 | Propagación de identidad | **Reenviar el JWT original** | Los servicios lo revalidan con JWKS (defensa en profundidad) |
+| 8 | Autorización | **Rol por ruta SOLO en el gateway** | El gateway aplica el gate de rol (p. ej. `/admin/** → ADMIN`). Los servicios **NO** verifican roles: solo reglas de dominio (propiedad/participación de recursos). Decisión 2026-11-08; ver la fila 14 (aislamiento + mTLS) |
+| 9 | Migración | **Big-bang** | El proyecto **aún no está desplegado al público** (no hay usuarios reales), así que el re-login forzado del corte no afecta a nadie → big-bang es lo simple y correcto; **no** se necesita ventana de doble validación HS256/ES256. El corte del token y la extracción de identidad (Fase 8) van en **releases separados** |
+| 10 | Rate limiting | **Reutilizar el `RateLimiter` del proyecto (no el nativo de SCG)** | El techo global `api-default` (hoy `GlobalRateLimitFilter` en el monolito, sobre `redis-coord` con Lua) **se mueve al gateway** y **se retira del monolito**. NO se usa `RequestRateLimiter` de Spring Cloud Gateway: sería un segundo sistema (precedente **D-04**, "no dos sistemas"). Las cuotas por endpoint (`@RateLimit`: endpoints que notifican / subidas / geocoding) **se quedan en los servicios** (son domain-aware) |
+| 11 | Sustrato de revocación | **`min_iat` en `redis-coord` (ya existe)** | Misma instancia que locks + rate limit, con **usuario ACL propio** del gateway (patrón `render-acl.sh`, D-14) y detrás del **circuit breaker Resilience4j** que ya protege `redis-coord`. No inventar resiliencia nueva |
+| 12 | Semántica de errores | **401 = auth; 403 = autorización** | **Corrige** la convención actual del proyecto, que mapea ownership/participación a **401** (deuda **M10**, memoria `unauthorized-maps-to-401`). Es un cambio de comportamiento del backend: el interceptor del frontend NO debe refrescar ante un 403 |
+| 13 | Variante de SCG | **WebFlux (reactiva)** — ya en uso | El gateway actual ya es `spring-cloud-starter-gateway-server-webflux`. Cierra P3.2 → APIs reactivas (`ReactiveRedisTemplate`, `Mono`/`Flux`) en todo chequeo del gateway |
+| 14 | Aislamiento de servicios | **Servicios inalcanzables desde internet + mTLS interno (vía service mesh, futuro)** | Como el rol-por-ruta vive solo en el gateway (#8), la exposición de red (P3.8) pasa a ser un **invariante de seguridad duro**: los servicios solo aceptan tráfico del gateway. Control compensatorio a futuro: **mTLS interno** gateway↔servicios, que **se aplaza al _service mesh_ planeado** (lo provee de forma transparente; decisión 2026-11-22, ver P5.6). **Preservar esta decisión** |
 
-**Notes on ES256 (apply to all phases):**
-- Spring Security assumes **RS256 by default** in `NimbusJwtDecoder` and `NimbusReactiveJwtDecoder`. ES256 must be configured explicitly in **all** verifiers (`jws-algorithms: ES256`), or they will fail with unclear errors.
-- JWS uses the ECDSA signature in `R||S` format, not DER. jjwt and Nimbus handle it; signing or verification is **never** done by hand with `java.security.Signature`.
-- CVE-2022-21449: unpatched JDKs 15 to 18 accepted empty ECDSA signatures. All services must run an up-to-date JDK 17 or 21.
+**Notas sobre ES256 (aplican a todas las fases):**
+- Spring Security asume **RS256 por defecto** en `NimbusJwtDecoder` y `NimbusReactiveJwtDecoder`. Hay que configurar ES256 explícitamente en **todos** los verificadores (`jws-algorithms: ES256`), o fallarán con errores poco claros.
+- JWS usa la firma ECDSA en formato `R||S`, no DER. jjwt y Nimbus lo manejan; **nunca** se firma ni se verifica con `java.security.Signature` a mano.
+- CVE-2022-21449: los JDK 15 a 18 sin parchear aceptaban firmas ECDSA vacías. Todos los servicios deben correr un JDK 17 o 21 actualizado.
 
-### 2.1 Alignment with the existing infrastructure and decisions
+### 2.1 Alineación con la infraestructura y las decisiones ya existentes
 
-This plan **is not greenfield**: it builds on infrastructure and decisions already taken in the project (source of truth: `ESTADO-ACTUAL-Y-PLAN-FUTURO.md`). Reusing them is an explicit decision (what is already used and decided takes precedence):
+Este plan **no es greenfield**: se apoya en infraestructura y decisiones ya tomadas en el proyecto (fuente de verdad: `ESTADO-ACTUAL-Y-PLAN-FUTURO.md`). Reutilizarlas es decisión explícita (prima lo ya usado y decidido):
 
-- **Redis already exists** as `redis-coord` (`@Scheduled` locks + distributed rate limiting), with a **per-service ACL** (`infra/redis/acl/render-acl.sh`, D-14) and a **Resilience4j circuit breaker** around it (hot-path, timeout 300 ms). `min_iat` lives there, with the gateway's own ACL user, reusing that breaker.
-- **The rate limiter is already implemented** (`RateLimiter`/`RedisRateLimiter`, Lua, keys `rl:*`; Bucket4j was removed). It is **reused** by moving the global ceiling to the gateway; SCG's native `RequestRateLimiter` is not introduced (decision #10, precedent D-04).
-- **Coordination with the chat microservice (another team):** the chat is greenfield and its docs (`documents/software-architecture/microservicios/chat/`) were aligned to HS256. They were updated (2026-11-08) so that it **is born already as an ES256/JWKS resource server** (DP-03 reopened and re-closed). It does not need migration: it points to JWKS from the start.
+- **Redis ya existe** como `redis-coord` (locks de `@Scheduled` + rate limiting distribuido), con **ACL por servicio** (`infra/redis/acl/render-acl.sh`, D-14) y un **circuit breaker Resilience4j** alrededor (hot-path, timeout 300 ms). `min_iat` vive ahí, con usuario ACL propio del gateway, reusando ese breaker.
+- **El rate limiter ya está implementado** (`RateLimiter`/`RedisRateLimiter`, Lua, claves `rl:*`; Bucket4j fue eliminado). Se **reutiliza** moviendo el techo global al gateway; no se introduce el `RequestRateLimiter` nativo de SCG (decisión #10, precedente D-04).
+- **Coordinación con el microservicio de chat (otro equipo):** el chat es greenfield y sus docs (`documents/microservicios/chat/`) estaban alineados a HS256. Se actualizaron (2026-11-08) para que **nazca ya como resource server ES256/JWKS** (DP-03 reabierta y recerrada). No necesita migración: apunta a JWKS desde el inicio.
 
-**Interactions to keep in mind (notes, they do not block this plan):**
+**Interacciones a tener presentes (anotaciones, no bloquean este plan):**
 
-- **`min_iat` resolves M34 in passing.** Today the monolith **re-reads roles + `isActive` from the DB on every request** (fix B15, `JwtAuthenticationFilter.revalidateRoles`). With short access tokens + `min_iat`, that per-request query disappears: revocation is immediate via `min_iat` and roles are refreshed in the refresh. Phase 4 **removes** that re-read.
-- **`notifications-service` divergence resolved.** Today notif cannot look at `isActive` (it is not its table) → a banned user keeps their inbox until the token expires. With `min_iat` at the gateway, that is closed without notif querying anything.
-- **Systemic `@Version` bug (STATE §8, CRITICAL open).** `acquireRole` and the new `refresh_tokens` writes touch the `users` module: beware of `version = null` in `save(mapper.toEntity(domain))`. This plan does not solve it, but the Phase 1/2 tasks that write to `users` must take it into account.
-- **JDK (P1.7):** the repo has a known JDK situation (target 21, `java` on the PATH is JDK 20); the containers use `eclipse-temurin:21`. Since CVE-2022-21449 affects JDK 15–18, the runtime (21) is safe; just confirm that no environment signs/verifies with a JDK 15–18.
+- **`min_iat` resuelve M34 de paso.** Hoy el monolito **relee roles + `isActive` de BD en cada request** (fix B15, `JwtAuthenticationFilter.revalidateRoles`). Con access tokens cortos + `min_iat`, esa consulta por-request desaparece: la revocación es inmediata vía `min_iat` y los roles se refrescan en el refresh. La Fase 4 **elimina** esa relectura.
+- **Divergencia de `notifications-service` resuelta.** Hoy notif no puede mirar `isActive` (no es su tabla) → un baneado conserva su bandeja hasta expirar el token. Con `min_iat` en el gateway, eso se cierra sin que notif consulte nada.
+- **Bug sistémico de `@Version` (ESTADO §8 / B16) — RESUELTO 2026-11-22.** Era un hazard para los writes de `users` (`acquireRole`, `refresh_tokens`): `save(mapper.toEntity(dominio))` con `version = null`. Se arregló con la opción (a): `version` llevado al dominio (29 agregados) + round-trip en mappers. Las Fases 1/2 lo habían esquivado con `@Modifying` bulk (sigue válido). **Ya no bloquea Fase 8A Slices 2–3**, que mueven esos writes a identity.
+- **JDK (P1.7):** el repo tiene una situación conocida de JDK (target 21, `java` del PATH es JDK 20); los contenedores usan `eclipse-temurin:21`. Como el CVE-2022-21449 afecta JDK 15–18, el runtime (21) está a salvo; solo confirmar que ningún entorno firme/verifique con un JDK 15–18.
 
 ---
 
-## 3. Target architecture
+## 3. Arquitectura objetivo
 
 ```
                          ┌────────────────────────────┐
-  Client (web/mobile) ──►│      API Gateway (SCG)     │
-   Authorization: Bearer │ 1. Validates JWT (ES256/JWKS) │
-   Refresh cookie (only  │ 2. Checks min_iat (Redis) │──── reads ────► Redis
-   on /auth/refresh)     │ 3. Role per route          │               auth:min_iat:{userId}
+  Cliente (web/móvil) ──►│      API Gateway (SCG)     │
+   Authorization: Bearer │ 1. Valida JWT (ES256/JWKS) │
+   Cookie refresh (solo  │ 2. Chequea min_iat (Redis) │──── lee ────► Redis
+   en /auth/refresh)     │ 3. Rol por ruta            │               auth:min_iat:{userId}
                          │ 4. Rate limit, CORS, corr. │                    ▲
-                         └──────────┬─────────────────┘                    │ writes
-                                    │ forwards the original JWT             │
+                         └──────────┬─────────────────┘                    │ escribe
+                                    │ reenvía el JWT original              │
           ┌─────────────────────────┼──────────────────────────┐           │
           ▼                         ▼                          ▼           │
  ┌─────────────────┐     ┌────────────────────┐     ┌────────────────────┐ │
- │ Identity        │     │ Monolith           │     │ notifications-svc  │ │
- │ (users; in the  │     │ (resource server)  │     │ (resource server)  │ │
- │ monolith until  │     │ domain             │     │ domain             │ │
- │ Phase 8)        │     │ authorization      │     │ authorization      │ │
+ │ Identidad       │     │ Monolito           │     │ notifications-svc  │ │
+ │ (users; en el   │     │ (resource server)  │     │ (resource server)  │ │
+ │ monolito hasta  │     │ autorización de    │     │ autorización de    │ │
+ │ la Fase 8)      │     │ dominio            │     │ dominio            │ │
  │ - login/register│     └────────────────────┘     └────────────────────┘ │
  │ - refresh/logout│                ▲                          ▲           │
- │ - JWKS          │──── events (outbox) ─────────────────────┘           │
+ │ - JWKS          │──── eventos (outbox) ─────────────────────┘           │
  │ - client_creds  │────────────────────────────────────────────────────────┘
  └─────────────────┘
 ```
 
 ---
 
-## 4. Contracts
+## 4. Contratos
 
-These contracts are shared between components. **Any change to them requires updating this document and all consumers.**
+Estos contratos son compartidos entre componentes. **Cualquier cambio en ellos requiere actualizar este documento y a todos los consumidores.**
 
 ### 4.1 Access token (JWT)
 
 **Header:**
 ```json
-{ "alg": "ES256", "kid": "<key-id>", "typ": "at+jwt" }
+{ "alg": "ES256", "kid": "<id-de-clave>", "typ": "at+jwt" }
 ```
 
 **Payload:**
 ```json
 {
-  "iss": "<logical issuer URL, e.g. https://auth.<domain>>",
+  "iss": "<URL lógica del emisor, p. ej. https://auth.<dominio>>",
   "aud": "marketplace-api",
   "sub": "123",
   "roles": ["CLIENT", "SELLER"],
@@ -148,596 +148,665 @@ These contracts are shared between components. **Any change to them requires upd
 }
 ```
 
-Rules:
-- `iss` is a **stable logical URL** that does not change when identity is extracted in Phase 8. It must not be the monolith's internal URL.
-- `sub` is the userId as a string. For service tokens, see Phase 5.
-- **Forbidden** to include personal data (email, name, phone) or data that changes frequently.
-- Access token lifetime: defined in Phase 1 (between 10 and 15 min).
+Reglas:
+- `iss` es una **URL lógica estable** que no cambia cuando identidad se extraiga en la Fase 8. No debe ser la URL interna del monolito.
+- `sub` es el userId como string. Para tokens de servicio, ver la Fase 5.
+- **Prohibido** incluir datos personales (email, nombre, teléfono) o datos que cambien con frecuencia.
+- Vida del access token: definida en la Fase 1 (entre 10 y 15 min).
 
 ### 4.2 Refresh token
 
-- Opaque and random value (≥ 256 bits), **not** JWT.
-- Stored **hashed** (SHA-256) in the identity database, just like the password reset.
-- Transport and storage in the client: according to the Phase 2 decision.
+- Valor opaco y aleatorio (≥ 256 bits), **no** JWT.
+- Se guarda **hasheado** (SHA-256) en la base de datos de identidad, igual que el reset de contraseña.
+- Transporte y almacenamiento en el cliente: según la decisión de la Fase 2.
 
-### 4.3 Revocation (`min_iat`)
+### 4.3 Revocación (`min_iat`)
 
-| Property | Value |
+| Propiedad | Valor |
 |---|---|
-| Key | `auth:min_iat:{userId}` |
-| Value | Epoch in **seconds**, computed as `now + 1` |
-| TTL | Maximum access token lifetime + clock tolerance |
-| Writer | Only identity (the monolith until Phase 8) |
-| Reader | Only the gateway |
-| Rule | Reject with 401 if `token.iat < min_iat` |
+| Clave | `auth:min_iat:{userId}` |
+| Valor | Epoch en **segundos**, calculado como `ahora + 1` |
+| TTL | Vida máxima del access token + tolerancia de reloj |
+| Escritor | Solo identidad (el monolito hasta la Fase 8) |
+| Lector | Solo el gateway |
+| Regla | Rechazar con 401 si `token.iat < min_iat` |
 
-### 4.4 Error format (gateway and services)
+### 4.4 Formato de error (gateway y servicios)
 
 ```json
 { "status": 401, "error": "unauthorized", "code": "TOKEN_EXPIRED", "message": "...", "correlationId": "..." }
 ```
-- **401:** token absent, invalid, expired or revoked. The client must refresh, or reauthenticate if the refresh fails.
-- **403:** authenticated but without permission. The client **must not** refresh.
-- The `code` values are defined in Phase 3.
+- **401:** token ausente, inválido, expirado o revocado. El cliente debe refrescar, o reautenticar si el refresh falla.
+- **403:** autenticado pero sin permiso. El cliente **no** debe refrescar.
+- Los valores de `code` se definen en la Fase 3.
 
-### 4.5 Identity events (Phase 8)
+**Variante aceptada — RFC 9457 (Problem Details), decisión 2026-11-22 (M42).** Un servicio puede responder en **RFC 9457** (`application/problem+json`) en vez del shape de arriba, siempre que cumpla el **invariante compartido**: un **`code` estable** (lo que el frontend usa para decidir refrescar ante 401 y no ante 403), un **mensaje legible** y un **id de correlación**. Equivalencia de campos: `title`→`message`, `trace_id`→`correlationId`; `type` es información extra de RFC 9457. El **`code` es la fuente de verdad** para el cliente, no el nombre del campo ni el content-type. Lo usa el **chat** (estándar IETF, documentado en su `openapi.json`/guía, con tests), y `api.js` ya maneja ambas formas (`data.message || data.title`, `data.code`). *Pendiente blando (M42, coordinar con el equipo de chat): alinear los **valores** de `code` transversales — `CHAT_RATE_LIMITED`→`RATE_LIMITED`, los 403 de dominio→`FORBIDDEN` — para que un cliente que ramifica por `code` vea los mismos valores en todos los servicios.* **Dirección preferida a futuro (deuda M44, ESTADO §6.5.d):** converger **todo el sistema a RFC 9457** (el estándar del chat) y retirar el shape 4.4 custom, para tener un solo estándar de error.*
 
-`UserRegistered`, `UserBanned`, `UserUnbanned`, `UserDeleted`, `RoleGranted`, `RoleRevoked`, `ProfileUpdated`. The schemas are defined in Phase 8.
+### 4.5 Eventos de identidad (Fase 8)
 
----
-
-## 5. Rules for the AI agent
-
-1. **Do not start a phase with open blocking pending items.** If you find one without a decision, stop and ask. Do not assume a business decision.
-2. **Respect the hexagonal architecture.** The application layer only knows ports (`TokenProviderPort`, `RefreshTokenPort`, `TokenRevocationPort`, etc.). jjwt, Nimbus, Redis and Spring Security live in `infrastructure`.
-3. **Do not write your own cryptography.** Signing and verification always with jjwt (issuance) and Spring Security / Nimbus (verification).
-4. **Do not reintroduce HS256** or shared secrets to sign access tokens.
-5. **Never log tokens** (neither access nor refresh), neither complete nor partial. `jti`, `sub` and `kid` can be logged.
-6. **Configure ES256 explicitly** in each verifier. Do not rely on defaults.
-7. **At the gateway, if the variant is WebFlux, do not make blocking calls.** Use `ReactiveRedisTemplate` and `Mono`/`Flux`.
-8. **When you finish a task**, check its box in this document and note any deviation in the phase's "Implementation notes" section.
-9. **The contracts of section 4 are the source of truth.** If a task requires changing them, stop and ask for approval.
-10. Each task that touches security must include automated tests (see the acceptance criteria of each phase).
+`UserRegistered`, `UserBanned`, `UserUnbanned`, `UserDeleted`, `RoleGranted`, `RoleRevoked`, `ProfileUpdated`. Los esquemas se definen en la Fase 8.
 
 ---
 
-## Phase 1: New ES256 token + JWKS
+## 5. Reglas para el agente de IA
 
-**Objective:** the monolith issues ES256 access tokens with the contract claims and exposes the JWKS. Thanks to `TokenProviderPort`, the change is contained in `infrastructure`.
-
-**Prerequisites:** none.
-
-### Blocking pending items
-
-- [x] **P1.1. Private key storage.**
-  Decision (2026-11-09): **local `.env` + injection via `docker-compose`** (same pattern as `JWT_SECRET`/`ENCRYPTION_KEY`), never versioned. The **prod secret manager (Vault/KMS) remains as debt** (P1.1 / D-14 "prod manager pending", STATE §6.6). Format: base64 of the DER (or PEM) in `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY`.
-- [x] **P1.2. Key rotation procedure.**
-  Decision: documented (publish the new one in the JWKS → wait for cache (`max-age=300`) → sign with the new one → retire the old one when the last token expires). The JWKS and `JwtKeys` were already designed for **several keys**. Frequency and emergency procedure: defined when setting up the prod manager (debt).
-- [x] **P1.3. Value of `iss`.**
-  Decision: **`https://auth.serviya.local`** (stable logical URL; survives Phase 8). Configurable via `JWT_ISSUER`.
-- [x] **P1.4. Value of `aud`.**
-  Decision: **`marketplace-api`**. Configurable via `JWT_AUDIENCE`.
-- [x] **P1.5. Access token lifetime.**
-  Decision: **15 min**, in variable **`JWT_ACCESS_TTL`** (default `15m` in `application.yaml`).
-- [x] **P1.6. Use `typ: at+jwt`.**
-  Decision: **Yes** (`JWT_TYP`, default `at+jwt`). It implies that in Phase 3 the Nimbus verifiers must accept that `typ` (T3.3).
-- [x] **P1.7. JDK version** (CVE-2022-21449).
-  Decision: the containers use `eclipse-temurin:21` → **safe** (the CVE affects JDK 15–18). Local compilation with JDK 21 (CLAUDE.md). Confirmed.
-- [x] **P1.8. Coordination with the chat team (another team).** The chat is greenfield and its docs pointed to HS256; the change to ES256/JWKS affects them before they build.
-  Decision (2026-11-08): **coordinated.** `documents/software-architecture/microservicios/chat/` was updated (DP-03 → **ES256/JWKS**, environment variables, `iss`/`aud`/`kid`/`typ` claims, the chat does not check `min_iat`). The chat is born as an ES256 resource server; there is no migration. Notice message sent to the team.
-
-### Tasks
-
-- [x] T1.1. EC P-256 key pair generated with `openssl` (dev/test). Real keys via `.env` (prod = debt, P1.1). `.env.example` includes the generation commands.
-- [x] T1.2. Config migrated: `JwtProperties` (`@ConfigurationProperties serviya.security.jwt`): `private-key`/`public-key`/`key-id`/`issuer`/`audience`/`access-ttl`/`typ`, mapped to `JWT_*` in `application.yaml`, `.env.example` and `docker-compose.yml`. `JWT_SECRET`/`JWT_EXPIRATION_MS` removed from the monolith.
-- [x] T1.3. Fail-fast in `JwtKeys` (new `@Component`): aborts if the key is missing, does not decode (base64/PEM), is not EC P-256 (field size 256) or the `kid` is missing. `isWeakJwtSecret`/SHA-256 removed.
-- [x] T1.4. `JwtService.issue(...)` rewritten to ES256 (header `kid`+`typ`; `iss`/`aud`/`sub`/`roles`/`jti`/`iat`/`exp`; `signWith(privateKey, Jwts.SIG.ES256)`).
-- [x] T1.5. `JwksController` exposes `GET /.well-known/jwks.json` (public in `SecurityConfig`, `Cache-Control: max-age=300`), built with Nimbus; multi-key for rotation. Dep `com.nimbusds:nimbus-jose-jwt` added.
-- [x] T1.6. `JwtService.resolve(...)` kept for the monolith's `JwtAuthenticationFilter`, now verifying ES256 with the public key + `requireIssuer`. It will be removed in Phase 4.
-
-### Acceptance criteria
-
-- [x] The token contains exactly the claims of contract 4.1 (`alg`/`kid`/`typ` + `iss`/`aud`/`sub`/`roles`/`jti`/`iat`/`exp`). Verified in `JwtServiceTest#issuedTokenCarriesContractClaims`.
-- [x] The JWKS does not expose the private parameter `d`. Verified in `JwksControllerTest`.
-- [x] Startup fails with a missing/ invalid/ other-curve key or empty `kid`. Verified in `JwtKeysTest` (6 cases).
-- [x] `UserAuthenticationService` **did not change** (the refresh arrives in Phase 2); `TokenProviderPort.issue` keeps its signature.
-- [ ] _Pending e2e (manual):_ validate a login/register/acquireRole token on jwt.io with the JWKS public key (requires the stack up with keys in `.env`).
-
-### Implementation notes
-
-- **Implemented and verified 2026-11-09** (branch `api-gateway`). Build + tests: **BUILD SUCCESS**; 12 new tests (`JwtServiceTest` 4, `JwtKeysTest` 6, `JwksControllerTest` 2) + `ServiyaApplicationTests` (context-load with the ES256 keys) + `JwtAuthenticationFilterTest` green.
-- **Files:** new `JwtProperties`, `JwtKeys`, `JwksController`, tests (`JwtKeysTest`, `JwksControllerTest`, `JwtTestSupport`); rewritten `JwtService`, `JwtServiceTest`; touched `SecurityConfig` (permit JWKS), `pom.xml` (Nimbus), `application.yaml`, `.env.example`, `docker-compose.yml`, `ServiyaApplicationTests`.
-- **Key format decision:** base64 of the DER (one line, convenient for `.env`) **or** armored PEM is accepted; `JwtKeys` strips the armor and spaces before decoding.
-- **⚠️ Stack consistency during the transition:** the monolith already issues **ES256**, but `notifications-service` still verifies **HS256** (its conversion to a resource server is **Phase 4**). Until then, a new token will NOT validate in the notifications inbox via the gateway. It is the plan's big-bang/staging model (Phases 1–6 together at the cut); the monolith **alone** does become consistent. Do not deploy Phase 1 in isolation to an environment with the full stack expecting it to work.
-- **`@Version` interaction (STATE §8):** it did not touch issuance; pending watch when Phase 2 writes `refresh_tokens` and changes `acquireRole`.
+1. **No empieces una fase con pendientes bloqueantes abiertos.** Si encuentras uno sin decisión, detente y pregunta. No asumas una decisión de negocio.
+2. **Respeta la arquitectura hexagonal.** La capa de aplicación solo conoce puertos (`TokenProviderPort`, `RefreshTokenPort`, `TokenRevocationPort`, etc.). jjwt, Nimbus, Redis y Spring Security viven en `infrastructure`.
+3. **No escribas criptografía propia.** Firma y verificación siempre con jjwt (emisión) y Spring Security / Nimbus (verificación).
+4. **No vuelvas a introducir HS256** ni secretos compartidos para firmar tokens de acceso.
+5. **Nunca registres tokens en logs** (ni access ni refresh), ni completos ni parciales. Se puede registrar `jti`, `sub` y `kid`.
+6. **Configura ES256 explícitamente** en cada verificador. No dependas de defaults.
+7. **En el gateway, si la variante es WebFlux, no hagas llamadas bloqueantes.** Usa `ReactiveRedisTemplate` y `Mono`/`Flux`.
+8. **Al terminar una tarea**, marca su casilla en este documento y anota cualquier desviación en la sección "Notas de implementación" de la fase.
+9. **Los contratos de la sección 4 son la fuente de verdad.** Si una tarea requiere cambiarlos, detente y pide aprobación.
+10. Cada tarea que toque seguridad debe incluir pruebas automatizadas (ver los criterios de aceptación de cada fase).
 
 ---
 
-## Phase 2: Session: refresh tokens and revocation (`min_iat`)
+## Fase 1: Nuevo token ES256 + JWKS
 
-**Objective:** short access tokens with rotating refresh, and immediate revocation via `min_iat` in Redis.
+**Objetivo:** el monolito emite access tokens ES256 con los claims del contrato y expone el JWKS. Gracias a `TokenProviderPort`, el cambio queda contenido en `infrastructure`.
 
-**Prerequisites:** Phase 1 complete.
+**Prerrequisitos:** ninguno.
 
-### Blocking pending items
+### Pendientes bloqueantes
 
-- [x] **P2.1. Where the client stores the refresh token.**
-  Decision (2026-11-09): **cookie `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`**. The short access token stays in the JSON body (as today); the refresh only travels in the cookie (XSS cannot read it). No mobile app → no other mechanism is needed.
-- [x] **P2.2. CSRF protection.**
-  Decision: **`SameSite=Strict` + `Origin` verification** on `/auth/refresh` and `/auth/logout` (no separate CSRF token is needed with Strict + Origin). The `Path` scopes the cookie to the refresh endpoints.
-- [x] **P2.3. Refresh token lifetime.**
-  Decision: **30 absolute days** even if rotated (absolute expiration per `family_id`), configurable (`JWT_REFRESH_TTL`, default `30d`).
-- [x] **P2.4. Grace period on reuse.**
-  Decision: **15 s** (`JWT_REFRESH_GRACE`, default `15s`). A freshly rotated refresh reused within the grace period does not trigger the alarm (several tabs); outside the grace period = reuse → revokes the family.
-- [x] **P2.5. List of events that write `min_iat`.**
-  Decision: **ban, account deletion, role removal, password change, password reset, logout-all**. **Not** `acquireRole` (it already reissues the token).
-- [x] **P2.6. Redis infrastructure.**
-  Decision: **`redis-coord`** (existing instance, row 11), with ACL/breaker already set up. HA (Sentinel/managed) = prod debt, does not block.
-- [x] **P2.7. Account lockout due to failed login attempts.**
-  Decision (2026-11-09): **lockout is NOT implemented** (hard or soft) in Phase 2. Per-account lockout enables a **victim-blocking DoS** (against D-09). We rely on the **existing per-IP rate limit** (`login-ip`). The real hardening —**progressive per-account backoff + admin MFA**— is tracked in **M29** (STATE §6.5), outside this phase. **T2.10 is omitted.**
+- [x] **P1.1. Almacenamiento de la clave privada.**
+  Decisión (2026-11-09): **`.env` local + inyección por `docker-compose`** (mismo patrón que `JWT_SECRET`/`ENCRYPTION_KEY`), nunca versionada. El **gestor de secretos de prod (Vault/KMS) queda como deuda** (P1.1 / D-14 "gestor de prod pendiente", ESTADO §6.6). Formato: base64 del DER (o PEM) en `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY`.
+- [x] **P1.2. Procedimiento de rotación de claves.**
+  Decisión: documentado (publicar la nueva en el JWKS → esperar caché (`max-age=300`) → firmar con la nueva → retirar la vieja al expirar el último token). El JWKS y `JwtKeys` ya se diseñaron para **varias claves**. Periodicidad y procedimiento de emergencia: se concretan al montar el gestor de prod (deuda).
+- [x] **P1.3. Valor de `iss`.**
+  Decisión: **`https://auth.serviya.local`** (URL lógica estable; sobrevive a la Fase 8). Configurable por `JWT_ISSUER`.
+- [x] **P1.4. Valor de `aud`.**
+  Decisión: **`marketplace-api`**. Configurable por `JWT_AUDIENCE`.
+- [x] **P1.5. Vida del access token.**
+  Decisión: **15 min**, en variable **`JWT_ACCESS_TTL`** (default `15m` en `application.yaml`).
+- [x] **P1.6. Usar `typ: at+jwt`.**
+  Decisión: **Sí** (`JWT_TYP`, default `at+jwt`). Implica que en la Fase 3 los verificadores Nimbus deben aceptar ese `typ` (T3.3).
+- [x] **P1.7. Versión del JDK** (CVE-2022-21449).
+  Decisión: los contenedores usan `eclipse-temurin:21` → **a salvo** (el CVE afecta JDK 15–18). Compilación local con JDK 21 (CLAUDE.md). Confirmado.
+- [x] **P1.8. Coordinación con el equipo de chat (otro equipo).** El chat es greenfield y sus docs apuntaban a HS256; el cambio a ES256/JWKS los afecta antes de que construyan.
+  Decisión (2026-11-08): **coordinado.** Se actualizaron `documents/microservicios/chat/` (DP-03 → **ES256/JWKS**, variables de entorno, claims `iss`/`aud`/`kid`/`typ`, el chat no chequea `min_iat`). El chat nace como resource server ES256; no hay migración. Mensaje de aviso enviado al equipo.
 
-### Tasks
+### Tareas
 
-> **Implementation in two sub-slices:** **(A) refresh tokens** ✅ and **(B) `min_iat`** ✅. Both done and
-> verified (2026-11-09). Phase 2 complete; the e2e verification is missing (done together with Phase 6).
+- [x] T1.1. Par EC P-256 generado con `openssl` (dev/test). Claves reales por `.env` (prod = deuda, P1.1). `.env.example` trae los comandos de generación.
+- [x] T1.2. Config migrada: `JwtProperties` (`@ConfigurationProperties serviya.security.jwt`): `private-key`/`public-key`/`key-id`/`issuer`/`audience`/`access-ttl`/`typ`, mapeadas a `JWT_*` en `application.yaml`, `.env.example` y `docker-compose.yml`. `JWT_SECRET`/`JWT_EXPIRATION_MS` eliminadas del monolito.
+- [x] T1.3. Fail-fast en `JwtKeys` (nuevo `@Component`): aborta si falta la clave, no decodifica (base64/PEM), no es EC P-256 (field size 256) o falta el `kid`. `isWeakJwtSecret`/SHA-256 eliminados.
+- [x] T1.4. `JwtService.issue(...)` reescrito a ES256 (header `kid`+`typ`; `iss`/`aud`/`sub`/`roles`/`jti`/`iat`/`exp`; `signWith(privateKey, Jwts.SIG.ES256)`).
+- [x] T1.5. `JwksController` expone `GET /.well-known/jwks.json` (público en `SecurityConfig`, `Cache-Control: max-age=300`), construido con Nimbus; multi-clave para rotación. Dep `com.nimbusds:nimbus-jose-jwt` añadida.
+- [x] T1.6. `JwtService.resolve(...)` mantenido para el `JwtAuthenticationFilter` del monolito, ahora verificando ES256 con la clave pública + `requireIssuer`. Se eliminará en la Fase 4.
+
+### Criterios de aceptación
+
+- [x] El token contiene exactamente los claims del contrato 4.1 (`alg`/`kid`/`typ` + `iss`/`aud`/`sub`/`roles`/`jti`/`iat`/`exp`). Verificado en `JwtServiceTest#issuedTokenCarriesContractClaims`.
+- [x] El JWKS no expone el parámetro privado `d`. Verificado en `JwksControllerTest`.
+- [x] El arranque falla con clave ausente/ inválida/ de otra curva o `kid` vacío. Verificado en `JwtKeysTest` (6 casos).
+- [x] `UserAuthenticationService` **no cambió** (el refresh llega en la Fase 2); `TokenProviderPort.issue` conserva su firma.
+- [ ] _Pendiente e2e (manual):_ validar en jwt.io un token de login/register/acquireRole con la clave pública del JWKS (requiere el stack arriba con claves en `.env`).
+
+### Notas de implementación
+
+- **Implementado y verificado 2026-11-09** (rama `api-gateway`). Build + tests: **BUILD SUCCESS**; 12 tests nuevos (`JwtServiceTest` 4, `JwtKeysTest` 6, `JwksControllerTest` 2) + `ServiyaApplicationTests` (context-load con las claves ES256) + `JwtAuthenticationFilterTest` en verde.
+- **Archivos:** nuevos `JwtProperties`, `JwtKeys`, `JwksController`, tests (`JwtKeysTest`, `JwksControllerTest`, `JwtTestSupport`); reescritos `JwtService`, `JwtServiceTest`; tocados `SecurityConfig` (permit JWKS), `pom.xml` (Nimbus), `application.yaml`, `.env.example`, `docker-compose.yml`, `ServiyaApplicationTests`.
+- **Decisión de formato de clave:** se acepta base64 del DER (una línea, cómodo para `.env`) **o** PEM con armadura; `JwtKeys` limpia la armadura y los espacios antes de decodificar.
+- **⚠️ Consistencia del stack durante la transición:** el monolito ya emite **ES256**, pero `notifications-service` aún verifica **HS256** (su conversión a resource server es la **Fase 4**). Hasta entonces, un token nuevo NO validará en la bandeja de notificaciones vía gateway. Es el modelo big-bang/staging del plan (Fases 1–6 juntas al corte); el monolito **solo** sí queda consistente. No desplegar Fase 1 aislada a un entorno con el stack completo esperando funcionar.
+- **Interacción `@Version` (ESTADO §8):** no tocó la emisión; pendiente de vigilancia cuando la Fase 2 escriba `refresh_tokens` y cambie `acquireRole`.
+
+---
+
+## Fase 2: Sesión: refresh tokens y revocación (`min_iat`)
+
+**Objetivo:** tokens de acceso cortos con refresh rotativo, y revocación inmediata vía `min_iat` en Redis.
+
+**Prerrequisitos:** Fase 1 completa.
+
+### Pendientes bloqueantes
+
+- [x] **P2.1. Dónde guarda el cliente el refresh token.**
+  Decisión (2026-11-09): **cookie `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`**. El access token corto sigue en el cuerpo JSON (como hoy); el refresh solo viaja en la cookie (XSS no lo lee). Sin app móvil → no hace falta otro mecanismo.
+- [x] **P2.2. Protección CSRF.**
+  Decisión: **`SameSite=Strict` + verificación de `Origin`** en `/auth/refresh` y `/auth/logout` (no hace falta token CSRF aparte con Strict + Origin). El `Path` acota la cookie a los endpoints de refresh.
+- [x] **P2.3. Vida del refresh token.**
+  Decisión: **30 días absolutos** aunque se rote (expiración absoluta por `family_id`), configurable (`JWT_REFRESH_TTL`, default `30d`).
+- [x] **P2.4. Período de gracia ante reuso.**
+  Decisión: **15 s** (`JWT_REFRESH_GRACE`, default `15s`). Un refresh recién rotado reusado dentro de la gracia no dispara la alarma (varias pestañas); fuera de la gracia = reuso → revoca la familia.
+- [x] **P2.5. Lista de eventos que escriben `min_iat`.**
+  Decisión: **baneo, eliminación de cuenta, quita de rol, cambio de contraseña, reset de contraseña, logout-all**. **No** `acquireRole` (ya reemite el token).
+- [x] **P2.6. Infraestructura de Redis.**
+  Decisión: **`redis-coord`** (instancia existente, fila 11), con ACL/ breaker ya montados. HA (Sentinel/gestionado) = deuda de prod, no bloquea.
+- [x] **P2.7. Bloqueo de cuenta por intentos fallidos de login.**
+  Decisión (2026-11-09): **NO se implementa lockout** (duro ni blando) en la Fase 2. El lockout por cuenta habilita un **DoS de bloqueo de la víctima** (contra D-09). Nos apoyamos en el **rate limit por IP** ya existente (`login-ip`). El endurecimiento real —**backoff progresivo por cuenta + MFA de admins**— se trackea en **M29** (ESTADO §6.5), fuera de esta fase. **T2.10 se omite.**
+
+### Tareas
+
+> **Implementación en dos sub-slices:** **(A) refresh tokens** ✅ y **(B) `min_iat`** ✅. Ambos hechos y
+> verificados (2026-11-09). Fase 2 completa; falta la verificación e2e (se hace junto con la Fase 6).
 
 **Refresh tokens (Axis A)**
-- [x] T2.1. `refresh_tokens` table via `RefreshTokenEntity` (`ddl-auto`): `id`, `version`, `user_id`, `family_id`, `token_hash` (unique CHAR(64)), `issued_at`, `expires_at`, `revoked_at`, `replaced_by_id`, `user_agent`, `ip`.
-- [x] T2.2. `RefreshTokenPort` + `RefreshTokenPersistenceAdapter` + repo + MapStruct mapper.
-- [x] T2.3. Login and register open a session (`startSession` → access + refresh, new family). **acquireRole does NOT rotate** the refresh (it leaves the cookie; the next rotation will re-read the role). `AuthResult` extended with `refreshToken`/`refreshExpiresAt`.
-- [x] T2.4. `POST /auth/refresh` (`RefreshTokenService.refresh`): lookup by hash; revoked/rotated → reuse ⇒ revokes family ⇒ 401; expired → 401; re-reads account (banned/deleted ⇒ revokes family) and **roles** from the DB; within the grace period it reissues only access (same refresh); outside, it rotates (new refresh in the family, absolute expiry) + `markReplaced` (bulk, avoids the @Version bug §8).
-- [x] T2.5. `POST /auth/logout`: revokes the family and clears the cookie.
-- [x] T2.6. `POST /auth/logout-all`: revokes all the user's families and writes `min_iat`. **(Axis B)** **Authenticated** endpoint (identity from the access token, not from the cookie); clears this device's cookie.
-- [x] T2.7. `RefreshTokenCleanupScheduler` (`@Scheduled` + `DistributedLock`, key `sched:refresh-token-cleanup`).
+- [x] T2.1. Tabla `refresh_tokens` vía `RefreshTokenEntity` (`ddl-auto`): `id`, `version`, `user_id`, `family_id`, `token_hash` (único CHAR(64)), `issued_at`, `expires_at`, `revoked_at`, `replaced_by_id`, `user_agent`, `ip`.
+- [x] T2.2. `RefreshTokenPort` + `RefreshTokenPersistenceAdapter` + repo + mapper MapStruct.
+- [x] T2.3. Login y register abren sesión (`startSession` → access + refresh, familia nueva). **acquireRole NO rota** el refresh (deja la cookie; la próxima rotación releerá el rol). `AuthResult` ampliado con `refreshToken`/`refreshExpiresAt`.
+- [x] T2.4. `POST /auth/refresh` (`RefreshTokenService.refresh`): lookup por hash; revocado/rotado → reuso ⇒ revoca familia ⇒ 401; expirado → 401; relee cuenta (baneado/eliminado ⇒ revoca familia) y **roles** de BD; dentro de la gracia reemite solo access (mismo refresh); fuera, rota (nuevo refresh en la familia, caducidad absoluta) + `markReplaced` (bulk, evita el bug @Version §8).
+- [x] T2.5. `POST /auth/logout`: revoca la familia y limpia la cookie.
+- [x] T2.6. `POST /auth/logout-all`: revoca todas las familias del usuario y escribe `min_iat`. **(Axis B)** Endpoint **autenticado** (identidad del access token, no de la cookie); limpia la cookie de este dispositivo.
+- [x] T2.7. `RefreshTokenCleanupScheduler` (`@Scheduled` + `DistributedLock`, clave `sched:refresh-token-cleanup`).
 
-**Revocation `min_iat` (Axis B)**
-- [x] T2.8. Port `TokenRevocationPort` with `revokeAllIssuedBefore(userId, instant)` and Redis adapter (`RedisTokenRevocationAdapter` over `redis-coord`) according to contract 4.3 (key `auth:min_iat:{userId}`, value `now + 1 s`, TTL `access-ttl + revocation-clock-skew`). Reuses the `redis-coord` breaker; **best effort** (if Redis goes down, it does not bring down the ban: the durable revocation is the family one in the DB).
-- [x] T2.9. `SessionRevocationService` (`revokeAllSessions` = revokes refresh families **+** writes `min_iat`) invoked in the P2.5 cases: `UserService.banUser`/`changePassword`, `UserDeletionService.deleteUser`, `UserRoleService.revokeRole`, `UserAuthenticationService.confirmPasswordReset` and `logout-all`.
-- [x] ~~T2.10. Lockout due to failed attempts.~~ **OMITTED** (P2.7): tracked in **M29** (progressive backoff + admin MFA).
+**Revocación `min_iat` (Axis B)**
+- [x] T2.8. Puerto `TokenRevocationPort` con `revokeAllIssuedBefore(userId, instant)` y adaptador Redis (`RedisTokenRevocationAdapter` sobre `redis-coord`) según el contrato 4.3 (clave `auth:min_iat:{userId}`, valor `ahora + 1 s`, TTL `access-ttl + revocation-clock-skew`). Reusa el breaker `redis-coord`; **mejor esfuerzo** (si Redis cae, no tumba el baneo: la revocación durable es la de familias en BD).
+- [x] T2.9. `SessionRevocationService` (`revokeAllSessions` = revoca familias de refresh **+** escribe `min_iat`) invocado en los casos de P2.5: `UserService.banUser`/`changePassword`, `UserDeletionService.deleteUser`, `UserRoleService.revokeRole`, `UserAuthenticationService.confirmPasswordReset` y `logout-all`.
+- [x] ~~T2.10. Bloqueo por intentos fallidos.~~ **OMITIDO** (P2.7): se trackea en **M29** (backoff progresivo + MFA admins).
 
-### Acceptance criteria
+### Criterios de aceptación
 
-- [x] Test: the refresh rotates and the previous one stops working; within the grace period it reissues access without rotating (`RefreshTokenServiceTest`). **(A)**
-- [x] Test: reusing a rotated refresh revokes the whole family. **(A)**
-- [x] Test: the refresh of a banned/deleted user returns 401 and revokes the family. **(A)**
-- [x] Test: the refresh re-reads the roles from the DB (access with the current roles, not the token's). **(A)**
-- [x] Test: each P2.5 case writes `min_iat` with the correct value and TTL. **(B)** `RedisTokenRevocationAdapterTest` (key/value/TTL + best effort), `SessionRevocationServiceTest` (order families→min_iat, cut `now+1s`) and verification of `revokeAllSessions` in the tests of each calling service.
-- [x] Refresh tokens are never stored in plaintext (only SHA-256). Verified in `RefreshTokenServiceTest`. **(A)**
+- [x] Test: el refresh rota y el anterior deja de servir; dentro de la gracia reemite access sin rotar (`RefreshTokenServiceTest`). **(A)**
+- [x] Test: reusar un refresh rotado revoca toda la familia. **(A)**
+- [x] Test: el refresh de un usuario baneado/eliminado devuelve 401 y revoca la familia. **(A)**
+- [x] Test: el refresh relee los roles desde BD (access con los roles actuales, no los del token). **(A)**
+- [x] Test: cada caso de P2.5 escribe `min_iat` con el valor y el TTL correctos. **(B)** `RedisTokenRevocationAdapterTest` (clave/valor/TTL + mejor esfuerzo), `SessionRevocationServiceTest` (orden familias→min_iat, corte `ahora+1s`) y verificación de `revokeAllSessions` en los tests de cada servicio llamador.
+- [x] Los refresh tokens nunca se guardan en texto plano (solo SHA-256). Verificado en `RefreshTokenServiceTest`. **(A)**
 
-### Implementation notes
+### Notas de implementación
 
-- **Axis A implemented and verified 2026-11-09** (branch `api-gateway`): **486 tests, BUILD SUCCESS** (8 new in `RefreshTokenServiceTest` + `UserAuthenticationServiceTest` adjusted + ArchUnit and context-load green). No regressions.
-- **Cookie (P2.1/P2.2):** the refresh travels in the cookie `HttpOnly; SameSite=Strict; Path=/api/v1/auth` (the Path covers refresh **and** logout; it was widened relative to the plan's `/auth/refresh` so that logout receives the cookie). `Secure` configurable (`false` in dev http). The access token remains in the body. **Origin check** (P2.2) deferred: SameSite=Strict is the CSRF defense in this phase; the origin allowlist will be applied by the **gateway** (Phase 3, which already centralizes CORS).
-- **Hexagonal/ArchUnit:** `RefreshTokenService` (application) does NOT import `JwtProperties` (infra); it receives `refresh-ttl`/`refresh-grace` via `@Value`. Rotation with bulk `@Modifying` (`markReplaced`/`revokeFamily`) to avoid falling into the systemic `@Version` bug (§8).
-- **Axis B implemented and verified 2026-11-09** (branch `api-gateway`): **494 tests, BUILD SUCCESS** (new `SessionRevocationServiceTest` + `RedisTokenRevocationAdapterTest`; extended those of `UserService`/`UserRoleService`/`UserAuthenticationService`). `TokenRevocationPort` + `RedisTokenRevocationAdapter` (`auth:min_iat:{userId}`, value `now+1s`, TTL `access-ttl + revocation-clock-skew`, breaker `redis-coord`, **best effort**). `SessionRevocationService` (refresh families **+** `min_iat`) wired into the 5 P2.5 events + `logout-all`.
-- **Design decision (role removal):** `revokeAllSessions` is used (min_iat **+** revokes families ⇒ full re-login), more conservative. The alternative (min_iat-only, refreshing without re-login) was discarded for simplicity and security.
-- **`logout-all`** remained at `POST /api/v1/auth/logout-all` (matcher `authenticated()` **before** the public `/auth/**` rule), not under `/users/me`, to group cookie cleanup with the rest of auth. The identity comes from the access token (`CurrentUser.id()`).
-- **Best effort vs. fail-closed:** `min_iat` swallows Redis errors (unlike the lock, D-08) because the durable guarantee is the family revocation in the DB; blocking a ban because `redis-coord` is down would be worse than tolerating a window ≤ `access-ttl`.
-- **New config:** `serviya.security.jwt.revocation-clock-skew` (`JWT_REVOCATION_CLOCK_SKEW`, default `60s`). The `JWT_REFRESH_*` + `JWT_REVOCATION_CLOCK_SKEW` were added to `docker-compose.yml`.
+- **Axis A implementado y verificado 2026-11-09** (rama `api-gateway`): **486 tests, BUILD SUCCESS** (8 nuevos en `RefreshTokenServiceTest` + `UserAuthenticationServiceTest` ajustado + ArchUnit y context-load en verde). Sin regresiones.
+- **Cookie (P2.1/P2.2):** el refresh viaja en cookie `HttpOnly; SameSite=Strict; Path=/api/v1/auth` (el Path cubre refresh **y** logout; se amplió respecto a `/auth/refresh` del plan para que logout reciba la cookie). `Secure` configurable (`false` en dev http). El access token sigue en el cuerpo. **Origin check** (P2.2) diferido: SameSite=Strict es la defensa CSRF en esta fase; el allowlist de orígenes lo aplicará el **gateway** (Fase 3, que ya centraliza CORS).
+- **Hexagonal/ArchUnit:** `RefreshTokenService` (application) NO importa `JwtProperties` (infra); recibe `refresh-ttl`/`refresh-grace` por `@Value`. Rotación con `@Modifying` bulk (`markReplaced`/`revokeFamily`) para no caer en el bug sistémico de `@Version` (§8).
+- **Axis B implementado y verificado 2026-11-09** (rama `api-gateway`): **494 tests, BUILD SUCCESS** (nuevos `SessionRevocationServiceTest` + `RedisTokenRevocationAdapterTest`; extendidos los de `UserService`/`UserRoleService`/`UserAuthenticationService`). `TokenRevocationPort` + `RedisTokenRevocationAdapter` (`auth:min_iat:{userId}`, valor `ahora+1s`, TTL `access-ttl + revocation-clock-skew`, breaker `redis-coord`, **mejor esfuerzo**). `SessionRevocationService` (familias de refresh **+** `min_iat`) cableado en los 5 eventos de P2.5 + `logout-all`.
+- **Decisión de diseño (quita de rol):** se usa `revokeAllSessions` (min_iat **+** revoca familias ⇒ re-login completo), más conservador. La alternativa (min_iat-solo, refrescando sin re-login) se descartó por simplicidad y seguridad.
+- **`logout-all`** quedó en `POST /api/v1/auth/logout-all` (matcher `authenticated()` **antes** de la regla pública `/auth/**`), no bajo `/users/me`, para agrupar la limpieza de cookie con el resto de auth. La identidad sale del access token (`CurrentUser.id()`).
+- **Mejor esfuerzo vs. fail-closed:** el `min_iat` traga errores de Redis (a diferencia del lock, D-08) porque la garantía durable es la revocación de familias en BD; bloquear un baneo porque `redis-coord` está caído sería peor que tolerar una ventana ≤ `access-ttl`.
+- **Config nueva:** `serviya.security.jwt.revocation-clock-skew` (`JWT_REVOCATION_CLOCK_SKEW`, default `60s`). Pasadas al `docker-compose.yml` las `JWT_REFRESH_*` + `JWT_REVOCATION_CLOCK_SKEW`.
 
 ---
 
-## Phase 3: API Gateway
+## Fase 3: API Gateway
 
-**Objective:** the gateway validates the JWT, applies `min_iat` and the roles per route, and centralizes CORS, rate limiting, the error format and the correlation ID.
+**Objetivo:** el gateway valida el JWT, aplica `min_iat` y los roles por ruta, y centraliza CORS, rate limiting, el formato de error y el correlation ID.
 
-**Prerequisites:** Phase 1 complete (JWKS available in staging). Phase 2 must be complete to test `min_iat`.
+**Prerrequisitos:** Fase 1 completa (JWKS disponible en staging). La Fase 2 debe estar completa para probar `min_iat`.
 
-### Blocking pending items
+### Pendientes bloqueantes
 
-- [x] **P3.1. Policy if Redis does not respond** (`min_iat` check). *Fail-closed* (reject, safe but brings down the app) or *fail-open* (let through with an alert; maximum window equal to the access token lifetime). It is a business decision.
-  Decision (2026-11-09, confirmed): **fail-open with alert**, supported by the short access token TTL (15 min) as the maximum exposure window. It reuses the Resilience4j circuit breaker that already wraps `redis-coord` (row 11) and emits a metric/alert on opening. Fail-closed would bring down all authenticated traffic on a Redis blip; the durable revocation (refresh families in the DB) does not depend on this. Aligned with D-07.
-- [x] **P3.2. Spring Cloud Gateway variant.** `spring-cloud-starter-gateway-server-webflux` (reactive/Netty) or `-server-webmvc` (servlet).
-  Decision: **WebFlux (reactive)** — it is already the current gateway's (`backend/api-gateway/pom.xml`). Decision #13. It implies reactive APIs (`ReactiveRedisTemplate`, `Mono`/`Flux`) in everything that follows; nothing blocking (rule #7).
-- [x] **P3.3. Public routes matrix** (no token). Minimum: `/auth/login`, `/auth/register`, `/auth/refresh`, `/.well-known/jwks.json`, password reset. The marketplace's public catalog?
-  Decision (2026-11-09): they are **derived from the monolith's current `SecurityConfig`** (it already encodes public/private), to keep gateway and services in sync. **Public:** `POST /auth/login`, `/auth/register`, `/auth/refresh`, `/auth/password-reset`, `/auth/password-reset/validate`, `/auth/password-reset/confirm`; and the **public read-only catalog**: `GET /services`, `GET /services/*`, `GET /categories`, `GET /offerers/*` (public profile RF-027). Swagger/openapi **closed in prod**. `logout-all` is **authenticated**.
-  **Exception (correction 2026-11-09): `/.well-known/jwks.json` is NOT public.** The gateway does **not** expose it to the internet; only the gateway and the services consume it over the **internal network** (gateway↔monolith, service↔monolith). It is tied to P3.8 (network isolation): no one from outside reaches the issuer. The monolith's `permitAll` on that route is kept (it is permitAll on the internal network, not at the edge).
-- [x] **P3.4. Role-per-route matrix** (coarse authorization). Example: `/admin/** → ADMIN`, `/seller/** → SELLER`. It must come from an inventory of the current endpoints.
-  Decision (2026-11-09): **only ADMIN gates** at the gateway (coarse-grained): `/api/v1/admin/** → ADMIN`, `/api/v1/reports/*/actions/** → ADMIN`, `GET /api/v1/reports` and `GET /api/v1/reports/* → ADMIN`, `POST /api/v1/categories → ADMIN`. The rest (not public) = `authenticated()`. The **fine** authorization (ownership/participation, admin bypass) **stays in the services** (`role-security-split` pattern). There are no OFFERER/SELLER-gated routes today (they use owner-check in the service). Endpoint inventory = first implementation task to confirm the matrix.
-- [x] **P3.5. Error code catalog** (`TOKEN_EXPIRED`, `TOKEN_INVALID`, `TOKEN_REVOKED`, `FORBIDDEN`, `RATE_LIMITED`, ...).
-  Decision (2026-11-09): shared enum aligned with contract 4.4. **401:** `TOKEN_MISSING`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `TOKEN_REVOKED` (includes `iat < min_iat` and revoked family). **403:** `FORBIDDEN`. **429:** `RATE_LIMITED`. Body `{ status, error, code, message, correlationId }`. The frontend interceptor decides whether to refresh (401) or not (403) by `code`; gateway and services (Phase 4) share the enum.
-- [x] **P3.6. Allowed CORS origins** per environment.
-  Decision (2026-11-09): **allowlist per environment via env** (`GATEWAY_CORS_ALLOWED_ORIGINS`, already present in the gateway's `application.yaml`), centralized at the gateway, `allow-credentials: true`, **without `*`** (the refresh cookie with `credentials:'include'` requires echoing a concrete origin). dev: `http://localhost:5173`. **Staging/prod domain: placeholder for now** (`https://TODO-prod-domain` — fill in before the Phase 7 cut).
-- [x] **P3.7. Rate limiting: which system and what moves.** Decision (row #10): **reuse the project's `RateLimiter`/`RedisRateLimiter`** (Lua over `redis-coord`, keys `rl:*`), **not** SCG's native `RequestRateLimiter` (avoids two systems, precedent D-04). The **global `api-default` ceiling** **moves from the monolith to the gateway** (`GlobalRateLimitFilter` is removed from the monolith in Phase 4). The **per-endpoint quotas** (`@RateLimit`: endpoints that notify, multipart uploads, geocoding) **stay in the services** (they are domain-aware; the gateway does not know that a request triggers a notification).
-  **Done (2026-11-09):** the auth quotas per IP (login/registration/reset, sliding window) were ported to the gateway (`AuthRateLimitWebFilter` + `serviya.ratelimit.auth`), reusing the same `.lua` and the `rl:*` keys; the monolith's `RateLimitingFilter` was removed (T4.9). `reset-email` (per email) stays in the monolith (domain-aware).
-- [x] **P3.8. Network exposure.** Confirm that the monolith, notif and identity are **not** accessible from the internet; only the gateway.
-  Decision (2026-11-09): **only the gateway is exposed**; monolith, notif and (future) identity remain on the internal network. It reinforces P3.3 (internal JWKS) and is the basis of `min_iat` only-at-gateway (P4.1) and the future mTLS (row 14). The concrete materialization (network rules / compose / orchestrator) is detailed in deployment (Phase 7); here it is set as an architecture invariant.
+- [x] **P3.1. Política si Redis no responde** (chequeo de `min_iat`). *Fail-closed* (rechazar, seguro pero tumba la app) o *fail-open* (dejar pasar con alerta; ventana máxima igual a la vida del access token). Es una decisión de negocio.
+  Decisión (2026-11-09, confirmada): **fail-open con alerta**, apoyado en el TTL corto del access token (15 min) como ventana máxima de exposición. Reusa el circuit breaker Resilience4j que ya envuelve `redis-coord` (fila 11) y emite métrica/alerta al abrir. Fail-closed tumbaría todo el tráfico autenticado ante un parpadeo de Redis; la revocación durable (familias de refresh en BD) no depende de esto. Alineado con D-07.
+- [x] **P3.2. Variante de Spring Cloud Gateway.** `spring-cloud-starter-gateway-server-webflux` (reactiva/Netty) o `-server-webmvc` (servlet).
+  Decisión: **WebFlux (reactiva)** — ya es la del gateway actual (`backend/api-gateway/pom.xml`). Decisión #13. Implica APIs reactivas (`ReactiveRedisTemplate`, `Mono`/`Flux`) en todo lo que sigue; nada bloqueante (regla #7).
+- [x] **P3.3. Matriz de rutas públicas** (sin token). Mínimo: `/auth/login`, `/auth/register`, `/auth/refresh`, `/.well-known/jwks.json`, password reset. ¿El catálogo público del marketplace?
+  Decisión (2026-11-09): se **derivan del `SecurityConfig` actual del monolito** (ya codifica público/privado), para mantener gateway y servicios en sync. **Públicas:** `POST /auth/login`, `/auth/register`, `/auth/refresh`, `/auth/password-reset`, `/auth/password-reset/validate`, `/auth/password-reset/confirm`; y el **catálogo público de solo-lectura**: `GET /services`, `GET /services/*`, `GET /categories`, `GET /offerers/*` (perfil público RF-027). Swagger/openapi **cerrado en prod**. `logout-all` es **autenticada**.
+  **Excepción (corrección 2026-11-09): `/.well-known/jwks.json` NO es pública.** El gateway **no** la expone a internet; solo la consumen el gateway y los servicios por la **red interna** (gateway↔monolito, servicio↔monolito). Va atada a P3.8 (aislamiento de red): nadie de fuera llega al emisor. El `permitAll` del monolito sobre esa ruta se mantiene (es permitAll en la red interna, no en el borde).
+- [x] **P3.4. Matriz de rol por ruta** (autorización gruesa). Ejemplo: `/admin/** → ADMIN`, `/seller/** → SELLER`. Debe salir de un inventario de los endpoints actuales.
+  Decisión (2026-11-09): **solo gates ADMIN** en el gateway (grano grueso): `/api/v1/admin/** → ADMIN`, `/api/v1/reports/*/actions/** → ADMIN`, `GET /api/v1/reports` y `GET /api/v1/reports/* → ADMIN`, `POST /api/v1/categories → ADMIN`. El resto (no público) = `authenticated()`. La autorización **fina** (propiedad/participación, bypass admin) **se queda en los servicios** (patrón `role-security-split`). No hay rutas OFFERER/SELLER-gated hoy (usan owner-check en servicio). Inventario de endpoints = primera tarea de implementación para confirmar la matriz.
+- [x] **P3.5. Catálogo de códigos de error** (`TOKEN_EXPIRED`, `TOKEN_INVALID`, `TOKEN_REVOKED`, `FORBIDDEN`, `RATE_LIMITED`, ...).
+  Decisión (2026-11-09): enum compartido alineado al contrato 4.4. **401:** `TOKEN_MISSING`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `TOKEN_REVOKED` (incluye `iat < min_iat` y familia revocada). **403:** `FORBIDDEN`. **429:** `RATE_LIMITED`. Body `{ status, error, code, message, correlationId }`. El interceptor del frontend decide refrescar (401) vs no (403) por `code`; gateway y servicios (Fase 4) comparten el enum.
+- [x] **P3.6. Orígenes CORS permitidos** por entorno.
+  Decisión (2026-11-09): **allowlist por entorno vía env** (`GATEWAY_CORS_ALLOWED_ORIGINS`, ya presente en el `application.yaml` del gateway), centralizada en el gateway, `allow-credentials: true`, **sin `*`** (la cookie de refresh con `credentials:'include'` exige eco de origen concreto). dev: `http://localhost:5173`. **Dominio de staging/prod: placeholder por ahora** (`https://TODO-prod-domain` — rellenar antes del corte de Fase 7).
+- [x] **P3.7. Rate limiting: qué sistema y qué se mueve.** Decisión (fila #10): **reutilizar el `RateLimiter`/`RedisRateLimiter` del proyecto** (Lua sobre `redis-coord`, claves `rl:*`), **no** el `RequestRateLimiter` nativo de SCG (evita dos sistemas, precedente D-04). El **techo global `api-default`** se **mueve del monolito al gateway** (se retira `GlobalRateLimitFilter` del monolito en la Fase 4). Las **cuotas por endpoint** (`@RateLimit`: endpoints que notifican, subidas multipart, geocoding) **se quedan en los servicios** (son domain-aware; el gateway no sabe que una petición dispara una notificación).
+  **Hecho (2026-11-09):** las cuotas de auth por IP (login/registro/reset, ventana deslizante) se portaron al gateway (`AuthRateLimitWebFilter` + `serviya.ratelimit.auth`), reutilizando el mismo `.lua` y las claves `rl:*`; el `RateLimitingFilter` del monolito se eliminó (T4.9). `reset-email` (por correo) se queda en el monolito (domain-aware).
+- [x] **P3.8. Exposición de red.** Confirmar que el monolito, notif e identidad **no** son accesibles desde internet; solo el gateway.
+  Decisión (2026-11-09): **solo el gateway se expone**; monolito, notif y (futuro) identidad quedan en la red interna. Refuerza P3.3 (JWKS interno) y es la base del `min_iat` solo-en-gateway (P4.1) y del mTLS futuro (fila 14). La materialización concreta (reglas de red / compose / orquestador) se detalla en el despliegue (Fase 7); aquí se fija como invariante de arquitectura.
 
-### Tasks
+### Tareas
 
-- [x] T3.1. Configure the resource server (assuming WebFlux; adapt according to P3.2): **(Slice 3A)** implemented **programmatically** (`GatewaySecurityConfig.jwtDecoder`), not through the Boot properties below, to be able to set the `jwtProcessorCustomizer` (typ) and preserve the lazy loading of the JWKS. Validates keys (JWKS)+`iss`+`aud`+timestamps; `aud` with its own `JwtAudienceValidator`. Config in `serviya.security.jwt.*`.
+- [x] T3.1. Configurar el resource server (asumiendo WebFlux; adaptar según P3.2): **(Slice 3A)** implementado **programáticamente** (`GatewaySecurityConfig.jwtDecoder`), no por las propiedades Boot de abajo, para poder fijar el `jwtProcessorCustomizer` (typ) y conservar la carga perezosa del JWKS. Valida keys (JWKS)+`iss`+`aud`+timestamps; `aud` con `JwtAudienceValidator` propio. Config en `serviya.security.jwt.*`.
   ```yaml
   spring:
     security:
       oauth2:
         resourceserver:
           jwt:
-            jwk-set-uri: http://<identity>/.well-known/jwks.json
-            issuer-uri: <value of P1.3>      # with jwk-set-uri present it is used to validate iss (verify behavior in the Boot version)
+            jwk-set-uri: http://<identidad>/.well-known/jwks.json
+            issuer-uri: <valor de P1.3>      # con jwk-set-uri presente se usa para validar iss (verificar comportamiento en la versión de Boot)
             audiences: marketplace-api
-            jws-algorithms: ES256            # MANDATORY: the default is RS256
+            jws-algorithms: ES256            # OBLIGATORIO: el default es RS256
   ```
-- [x] T3.2. Clock tolerance of 30–60 s (`JwtTimestampValidator` with `clockSkew`). **(Slice 3A)** Configurable (`JWT_CLOCK_SKEW`, default `60s`).
-- [x] T3.3. If P1.6 = yes: accept `typ: at+jwt`. Nimbus only accepts `JWT` or the absence of `typ` by default. Customize it with `jwtProcessorCustomizer` and `DefaultJOSEObjectTypeVerifier<>(new JOSEObjectType("at+jwt"))` (verify the API in the Spring Security version used). **(Slice 3A)** Accepts `at+jwt`, `JWT` and absent.
-- [x] T3.4. Converter of `roles` to `ROLE_*` authorities (`JwtGrantedAuthoritiesConverter` with `authoritiesClaimName("roles")` and `authorityPrefix("ROLE_")`; in reactive, wrapped in `ReactiveJwtAuthenticationConverterAdapter`). **(Slice 3A)** `ReactiveJwtAuthenticationConverter` + synchronous→`Flux` adaptation.
-- [x] T3.5. **`min_iat` check:** implement it as a **decorator of the `ReactiveJwtDecoder`** (decodes, then `flatMap` to Redis, and if `iat < min_iat` emits `JwtValidationException`). Thus the 401 comes out through the standard Spring Security flow. Do not use `OAuth2TokenValidator` for this, because it is synchronous. Apply P3.1 on Redis errors. **(Slice 3B)** `MinIatReactiveJwtDecoder` over `ReactiveStringRedisTemplate` (`redis-coord`, `spring.data.redis.*`, timeout 250ms, lazy connection). **Fail-open** with metric `gateway.min_iat.check{result=...}`. The concrete `TOKEN_REVOKED` code arrives with T3.7.
-- [x] T3.6. Authorization rules per route according to P3.3 and P3.4. **Everything not listed requires authentication** (`anyExchange().authenticated()`). **(Slice 3A)** Public (auth + read-only catalog), ADMIN (admin/reports-actions/reports-GET/categories-POST), `offerers/me/**` authenticated before the public profile, OPTIONS allowed.
-- [x] T3.7. Handling of 401/403 errors with the 4.4 format and the `WWW-Authenticate` header. **(Slice 3C)** `GatewayAuthenticationEntryPoint` (401) + `GatewayAccessDeniedHandler` (403) write the body `{status,error,code,message,correlationId}` via `GatewayErrorWriter`; enum `GatewayErrorCode` (`TOKEN_MISSING/EXPIRED/INVALID/REVOKED`, `FORBIDDEN`, `RATE_LIMITED`). The 401 code is deduced from the `OAuth2Error` (matched by text: `min_iat`→REVOKED, `expired`→EXPIRED, rest→INVALID; no token→MISSING). `WWW-Authenticate: Bearer[ error=...]`.
-- [x] T3.8. Global CORS at the gateway according to P3.6. **(Slice 3E/closure)** `globalcors` with an allowlist per environment (`GATEWAY_CORS_ALLOWED_ORIGINS`), `allow-credentials: true`, without `*`. Prod domain = placeholder (P3.6). Verified: an allowed origin receives `Access-Control-Allow-Origin`; an origin outside the list does not (preflight → 403).
-- [x] T3.9. **Global rate limiting ceiling at the gateway reusing the project's `RateLimiter`** (not SCG's `RequestRateLimiter`). Port the `RedisRateLimiter` (Lua over `redis-coord`, keys `rl:*`, `api-default` policy) to a reactive `GlobalFilter`/`WebFilter` of the gateway, with the same subject (authenticated user of the already-validated JWT, or IP if anonymous). It is equivalent to moving here the `GlobalRateLimitFilter` that today lives in the monolith. Use `ReactiveRedisTemplate` (rule #7). Removing the monolith filter is T4.9. **(Slice 3E)** `ReactiveRedisRateLimiter` (same token bucket `.lua`, same key `rl:v1:{...}:api-default`, capacity 200/5s, OPEN mode) + `GlobalRateLimitWebFilter` (`@Order(0)`, after Security). 429 with body 4.4 `RATE_LIMITED` + `Retry-After`. Reuses the `redis-coord` breaker (shares opening with `min_iat`). Note: subject by IP uses `getRemoteAddress` (trusted XFF = refinement).
-- [x] T3.10. Correlation ID filter: generate `X-Correlation-Id` if it is not present, propagate it to the services and return it in the response. **(Slice 3D)** `CorrelationIdWebFilter` (highest precedence, before Security ⇒ the 4.4 error body carries the same id). Rewrites the request header (it is forwarded to the services), sets it in the response (`beforeCommit`) and puts it in the reactive context; it respects the client's id if present.
-- [x] T3.11. Verify that the `Authorization` header is forwarded intact to the services. **(Slice 3D)** Verified in `ApiGatewayRoutingTest` (the stub backend receives `Bearer <token>` intact).
-- [x] T3.12. Tolerant startup: the gateway must start even if the JWKS is not available yet, and retry. **(Slice 3A)** `NimbusReactiveJwtDecoder.withJwkSetUri` loads the keys lazily (first token), so the gateway starts without JWKS available. Explicit retry/cache = later refinement.
+- [x] T3.2. Tolerancia de reloj de 30–60 s (`JwtTimestampValidator` con `clockSkew`). **(Slice 3A)** Configurable (`JWT_CLOCK_SKEW`, default `60s`).
+- [x] T3.3. Si P1.6 = sí: aceptar `typ: at+jwt`. Nimbus solo acepta `JWT` o ausencia de `typ` por defecto. Personalizarlo con `jwtProcessorCustomizer` y `DefaultJOSEObjectTypeVerifier<>(new JOSEObjectType("at+jwt"))` (verificar la API en la versión de Spring Security usada). **(Slice 3A)** Acepta `at+jwt`, `JWT` y ausente.
+- [x] T3.4. Convertidor de `roles` a authorities `ROLE_*` (`JwtGrantedAuthoritiesConverter` con `authoritiesClaimName("roles")` y `authorityPrefix("ROLE_")`; en reactivo, envuelto en `ReactiveJwtAuthenticationConverterAdapter`). **(Slice 3A)** `ReactiveJwtAuthenticationConverter` + adaptación síncrono→`Flux`.
+- [x] T3.5. **Chequeo de `min_iat`:** implementarlo como **decorador del `ReactiveJwtDecoder`** (decodifica, luego `flatMap` a Redis, y si `iat < min_iat` emite `JwtValidationException`). Así el 401 sale por el flujo estándar de Spring Security. No usar `OAuth2TokenValidator` para esto, porque es síncrono. Aplicar P3.1 ante errores de Redis. **(Slice 3B)** `MinIatReactiveJwtDecoder` sobre `ReactiveStringRedisTemplate` (`redis-coord`, `spring.data.redis.*`, timeout 250ms, conexión perezosa). **Fail-open** con métrica `gateway.min_iat.check{result=...}`. El código `TOKEN_REVOKED` concreto llega con T3.7.
+- [x] T3.6. Reglas de autorización por ruta según P3.3 y P3.4. **Todo lo no listado requiere autenticación** (`anyExchange().authenticated()`). **(Slice 3A)** Públicas (auth + catálogo read-only), ADMIN (admin/reports-actions/reports-GET/categories-POST), `offerers/me/**` autenticado antes del perfil público, OPTIONS permitido.
+- [x] T3.7. Manejo de errores 401/403 con el formato 4.4 y el header `WWW-Authenticate`. **(Slice 3C)** `GatewayAuthenticationEntryPoint` (401) + `GatewayAccessDeniedHandler` (403) escriben el cuerpo `{status,error,code,message,correlationId}` vía `GatewayErrorWriter`; enum `GatewayErrorCode` (`TOKEN_MISSING/EXPIRED/INVALID/REVOKED`, `FORBIDDEN`, `RATE_LIMITED`). El código 401 se deduce del `OAuth2Error` (emparejado por texto: `min_iat`→REVOKED, `expired`→EXPIRED, resto→INVALID; sin token→MISSING). `WWW-Authenticate: Bearer[ error=...]`.
+- [x] T3.8. CORS global en el gateway según P3.6. **(Slice 3E/cierre)** `globalcors` con allowlist por entorno (`GATEWAY_CORS_ALLOWED_ORIGINS`), `allow-credentials: true`, sin `*`. Dominio de prod = placeholder (P3.6). Verificado: origen permitido recibe `Access-Control-Allow-Origin`; origen fuera de la lista no (preflight → 403).
+- [x] T3.9. **Techo global de rate limiting en el gateway reutilizando el `RateLimiter` del proyecto** (no el `RequestRateLimiter` de SCG). Portar el `RedisRateLimiter` (Lua sobre `redis-coord`, claves `rl:*`, política `api-default`) a un `GlobalFilter`/`WebFilter` reactivo del gateway, con el mismo sujeto (usuario autenticado del JWT ya validado, o IP si es anónimo). Equivale a mover aquí el `GlobalRateLimitFilter` que hoy vive en el monolito. Usar `ReactiveRedisTemplate` (regla #7). El retiro del filtro del monolito es T4.9. **(Slice 3E)** `ReactiveRedisRateLimiter` (mismo `.lua` token bucket, misma clave `rl:v1:{...}:api-default`, capacidad 200/5s, modo OPEN) + `GlobalRateLimitWebFilter` (`@Order(0)`, tras Security). 429 con cuerpo 4.4 `RATE_LIMITED` + `Retry-After`. Reusa el breaker `redis-coord` (comparte apertura con `min_iat`). Nota: subject por IP usa `getRemoteAddress` (XFF de confianza = refinamiento).
+- [x] T3.10. Filtro de correlation ID: generar `X-Correlation-Id` si no viene, propagarlo a los servicios y devolverlo en la respuesta. **(Slice 3D)** `CorrelationIdWebFilter` (máxima precedencia, antes de Security ⇒ el cuerpo de error 4.4 lleva el mismo id). Reescribe la cabecera de la request (se reenvía a los servicios), la fija en la respuesta (`beforeCommit`) y la pone en el contexto reactivo; respeta el id del cliente si viene.
+- [x] T3.11. Verificar que el header `Authorization` se reenvía intacto a los servicios. **(Slice 3D)** Verificado en `ApiGatewayRoutingTest` (el backend stub recibe `Bearer <token>` intacto).
+- [x] T3.12. Arranque tolerante: el gateway debe arrancar aunque el JWKS no esté disponible todavía, y reintentar. **(Slice 3A)** `NimbusReactiveJwtDecoder.withJwkSetUri` carga las claves de forma perezosa (primer token), así el gateway arranca sin JWKS disponible. Reintento explícito/caché = refinamiento posterior.
 
-### Acceptance criteria
+### Criterios de aceptación
 
-- [x] Integration tests: valid token → 200. Expired, bad signature, incorrect `iss` or `aud`, or algorithm other than ES256 → 401. (`ApiGatewayRoutingTest`.)
-- [x] Test: token with `alg: HS256` or `alg: none` → 401. HS256 verified; `none`/no signature is rejected by the explicit `jwsAlgorithm(ES256)` restriction.
-- [x] Test: `iat < min_iat` → 401 (`MinIatReactiveJwtDecoderTest`); the `TOKEN_REVOKED` code of the 4.4 body in `GatewayAuthenticationEntryPointTest`.
-- [x] Test: behavior with Redis down according to P3.1 (fail-open verified in `MinIatReactiveJwtDecoderTest`).
-- [x] Test: route with insufficient role → 403 (not 401). (`ApiGatewayRoutingTest`: CLIENT on `/reports` → 403 `FORBIDDEN`.)
-- [x] Test: public routes work without a token. (`ApiGatewayRoutingTest`: `/services`, `/categories` without token → 200.)
-- [x] Test: the rate limit responds 429 when the limit is exceeded (`GlobalRateLimitWebFilterTest` + `ReactiveRedisRateLimiterTest`: allow/reject/fail-open decision).
-- [ ] The services do not respond with their own CORS headers (verified in Phase 4).
+- [x] Tests de integración: token válido → 200. Expirado, mala firma, `iss` o `aud` incorrecto, o algoritmo distinto de ES256 → 401. (`ApiGatewayRoutingTest`.)
+- [x] Test: token con `alg: HS256` o `alg: none` → 401. HS256 verificado; `none`/sin firma lo rechaza la restricción explícita `jwsAlgorithm(ES256)`.
+- [x] Test: `iat < min_iat` → 401 (`MinIatReactiveJwtDecoderTest`); el código `TOKEN_REVOKED` del cuerpo 4.4 en `GatewayAuthenticationEntryPointTest`.
+- [x] Test: comportamiento ante Redis caído según P3.1 (fail-open verificado en `MinIatReactiveJwtDecoderTest`).
+- [x] Test: ruta con rol insuficiente → 403 (no 401). (`ApiGatewayRoutingTest`: CLIENT en `/reports` → 403 `FORBIDDEN`.)
+- [x] Test: las rutas públicas funcionan sin token. (`ApiGatewayRoutingTest`: `/services`, `/categories` sin token → 200.)
+- [x] Test: el rate limit responde 429 al superar el límite (`GlobalRateLimitWebFilterTest` + `ReactiveRedisRateLimiterTest`: decisión allow/reject/fail-open).
+- [ ] Los servicios no responden headers CORS propios (verificado en la Fase 4).
 
-### Implementation notes
+### Notas de implementación
 
-- **Slice 3A implemented and verified 2026-11-09** (branch `api-gateway`, module `backend/api-gateway`): **12 tests, BUILD SUCCESS**. Reactive ES256 resource server (`GatewaySecurityConfig` + `JwtAudienceValidator`), roles→authorities, route matrix (P3.3/P3.4) and tolerant startup. e2e test (`ApiGatewayRoutingTest`): stub backends + `MockWebServer` serving the JWKS + signed ES256 tokens (`TestJwks`); covers valid token→routes, no token/HS256/expired/incorrect `aud`/`iss`→401, CLIENT on ADMIN route→403, ADMIN→200, public without token→200, CORS at the edge. New deps: `spring-boot-starter-security`, `-oauth2-resource-server`, `spring-security-test` + `mockwebserver` (test).
-- **Slice 3B implemented and verified 2026-11-09** (module `backend/api-gateway`): **19 tests, BUILD SUCCESS** (7 new in `MinIatReactiveJwtDecoderTest` + the 12 e2e remain green). `MinIatReactiveJwtDecoder` decorates the base decoder: after validating the token, it queries `auth:min_iat:{sub}` in `redis-coord` and rejects with `JwtValidationException` if `iat < min_iat`. **With this, the Phase 2B revocation already takes effect end to end.** New deps: `spring-boot-starter-data-redis-reactive` (+ `reactor-test`) and `spring-cloud-starter-circuitbreaker-reactor-resilience4j`. Config `spring.data.redis.*` (host/port/timeout; ACL `svc-gateway-coord` creds via env in prod).
-- **P3.1 with circuit breaker (implemented):** the `min_iat` query is wrapped in a Resilience4j `CircuitBreaker` (`redis-coord`: window 10, minimum 5, 50% failure, 5 s open) with the source in `Mono.defer`, so on opening it **cuts instantly without attempting the connection** (it does not pay the timeout per request on the hot-path). **Fail-open** both on error and with the breaker open, with alert metric `gateway.min_iat.check{result=error|breaker-open|revoked|allowed|no-key}`. Verified that the open breaker does not touch Redis again.
-- **Slice 3C implemented and verified 2026-11-09** (module `backend/api-gateway`): **23 tests, BUILD SUCCESS**. Uniform 4.4 error format in 401/403 with enum `GatewayErrorCode` and `WWW-Authenticate`. Tests: e2e covers `TOKEN_MISSING`/`TOKEN_EXPIRED`/`TOKEN_INVALID`/`FORBIDDEN` with the body shape; unit (`GatewayAuthenticationEntryPointTest`) covers `TOKEN_REVOKED` and the Bearer challenge. The `correlationId` is read from `X-Correlation-Id` if present (it will be set by T3.10) or generated.
-- **Slice 3D implemented and verified 2026-11-09** (module `backend/api-gateway`): **26 tests, BUILD SUCCESS**. `CorrelationIdWebFilter` (T3.10) + verification of the `Authorization` passthrough (T3.11). The correlation id runs before Security, so the 4.4 error body is correlated with the services' logs.
-- **Slice 3E implemented and verified 2026-11-09** (module `backend/api-gateway`): **34 tests, BUILD SUCCESS**. Global `api-default` ceiling ported to the gateway (`ReactiveRedisRateLimiter` + `GlobalRateLimitWebFilter`), same `.lua`/key/policy as the monolith, OPEN mode, shared `redis-coord` breaker. 429 with body 4.4. Removing the monolith's `GlobalRateLimitFilter` is T4.9 (Phase 4).
-- **Phase 3 (code) COMPLETE 2026-11-09** (module `backend/api-gateway`, **35 tests, BUILD SUCCESS**): T3.1–T3.12 done. T3.8 closed with `globalcors` per environment (prod placeholder pending the real domain, P3.6). **Only the e2e verification in staging remains, which the plan groups in Phase 6.** Next: **Phase 4** (services as standard resource servers: the monolith and notif validate the JWT with the same JWKS/ES256 config, their own verification is removed and the monolith's `GlobalRateLimitFilter` is retired, T4.9).
-
----
-
-## Phase 4: Services as standard resource servers
-
-**Objective:** the monolith and notif verify the JWT with the same standard configuration (JWKS + ES256). All the own verification code is removed. The services keep only domain authorization.
-
-**Prerequisites:** Phases 1 and 3 complete.
-
-### Blocking pending items
-
-- [x] **P4.1. Do the services also check `min_iat`?**
-  Decision: **No.** The `min_iat` check lives only at the gateway (row 11). The services do not touch `redis-coord` for auth. Network isolation (P3.8) + future mTLS (row 14) is the guarantee that no one reaches a service without going through the gateway.
-- [x] **P4.2. Are the role-per-route rules kept in the services?**
-  Decision (2026-11-08, row #8): **No.** The services **stop verifying roles**; role-per-route lives **only** at the gateway. The services keep **only the domain rules** (resource ownership/participation: "the offerer only edits their service", "only the participant sees the request"). **Compensating control:** the services become unreachable from the internet (P3.8) and, in the future, **internal mTLS** gateway↔services (row 14). This decision is **preserved**. *Note:* it removes the defense in depth of authorization → P3.8 goes from recommendation to hard invariant; hence the mTLS.
-- [x] **P4.3. Inventory of existing domain authorization rules** (for example, "the seller only edits their products", "only the buyer rates their order"), to confirm that none are lost when removing the own filter.
-  Decision/inventory (2026-11-09, verified in code — all use `CurrentUser.id()` = JWT `sub` and **stay** in the services; none is role-per-route):
-  - **services / `MarketplaceService`:** edit/activate/deactivate/delete service → owner (`requesterId == service.offererId`).
-  - **profiles / `AddressService`:** edit/delete address → owner (`requesterId == address.userId`).
-  - **profiles / `OffererAvailabilityService`:** edit/delete slot → owner (`requesterId == slot.offererId`).
-  - **requests / `ServiceRequestCommandService`:** `requireOwnership(ownerId, actorId)` + `requireParticipant`; cancel distinguishes client/offerer.
-  - **requests / `ServiceRequestQueryService`:** view detail → participant **or admin** (`!isAdmin && !isParticipant`).
-  - **requests / `RescheduleProposalService`:** `requireOwnership` + participant (client/offerer).
-  - **reports / `RequestReportService`:** create report on a request → participant.
-  - **feedback / `ServiceFeedbackService`:** service feedback → only the request's client.
-  - **feedback / `ClientFeedbackService`:** client feedback → only the request's offerer.
-  - **admin / `AdminActionGuard`:** `requireNotSelf` (an admin cannot ban/delete themselves) + "another active admin must remain".
-  - **Fine-grained admin bypass:** `CurrentUser.isAdmin()` (reads `ROLE_ADMIN` from the authorities) is used in `ServiceRequestQueryService` → the resource server converter **must** keep mapping `roles`→`ROLE_*` (same as the gateway) so it keeps working.
-  - **Finding for T4.6:** today ALL these rules throw `UnauthorizedException`→**401**. Separating ownership/participation to **403** (decision #12/M10) requires a **different exception** (e.g. `ForbiddenException`→403) and remapping ~10 places, **distinguishing them** from the `UnauthorizedException`s that ARE authentication (invalid login, banned, refresh) and remain 401.
-
-- [x] **P4.4 (added 2026-11-09). Network exposure during Phase 4.** User decision: **wire the gateway as the only entry now** (not defer to Phase 7). The gateway enters `docker-compose.yml` as the only published port; monolith and notif stop mapping to the host (internal network only). Thus P3.8 (compensating control of decision #8) is real from the moment the monolith loses its role-gating, not a future promise.
-
-### Tasks
-
-- [x] T4.1. Monolith: add `spring-boot-starter-oauth2-resource-server` and the same configuration from T3.1 to T3.4 (servlet version). **(4A)** ES256 decoder built with the issuer's **local public key** (`JwtKeys`, without an HTTP self-call to the JWKS) + `typ`/`iss`/`aud`/timestamps; converter `roles→ROLE_*`.
-- [x] T4.2. Monolith: **remove** `JwtService.resolve(...)` and `JwtAuthenticationFilter`. `JwtService` remains only as issuer (until Phase 8). **Also remove** the **role-per-route** rules from `SecurityConfig`. **(4A)** Done: `JwtAuthenticationFilter` and its test deleted, `resolve()` removed; the `hasRole("ADMIN")` (admin/**, reports actions, GET reports, POST categories) become `authenticated()`. The per-request revalidation of roles/status (M34) disappears with the filter.
-- [x] T4.3. Notif: same configuration and **remove** `JwtTokenVerifier` and its filter. **(4B)** Notif goes from **HS256 to an ES256 resource server** reading the issuer's JWKS (`withJwkSetUri`, like the gateway; notif is not the issuer). Removed `JwtTokenVerifier`, `JwtAuthenticationFilter` (+`JwtTokenVerifierTest`) and the jjwt deps. `CurrentUser.id()` reads `jwt.getSubject()` (`Long` fallback). Config `serviya.security.jwt.*` (without `JWT_SECRET`). The integration test migrated to `jwt()` (`spring-security-test` post-processor). **Important:** notif was broken for ES256 tokens (it was still on HS256 since Phase 1); this fixes it.
-- [x] T4.4. Obtain the userId in the domain code from `Jwt#getSubject()` through a single helper or adapter per service. **(4A)** The **same `CurrentUser.id()` API** is kept, changing its internals to read `jwt.getSubject()` (with fallback to a `Long` principal for web slice tests) → the ~N controllers and the ~10 domain rules were not touched. `RateLimitSubject.of` was also updated for the `Jwt` principal.
-- [x] T4.5. Remove the CORS configuration from the services (it stays at the gateway). **(4A)** CORS removed from the monolith's `SecurityConfig`.
-- [x] T4.6. Apply the 4.4 error format to the services' 401/403 responses. **Behavior change (decision #12 / M10).** **(4C)** New `ForbiddenException`→**403** (`code: FORBIDDEN`); the ~10 ownership/participation places (MarketplaceService, AddressService, OffererAvailabilityService, ServiceRequest*Service, RescheduleProposalService, RequestReportService, Service/ClientFeedbackService) migrated from `UnauthorizedException` to `ForbiddenException`. Authentication (login/ban/refresh) **remains 401** (`UnauthorizedException`, `code: UNAUTHORIZED`). `ErrorResponse` extended with `code`+`correlationId` (4.4; keeps `path`/`timestamp`); `GlobalExceptionHandler` and `RestAccessErrorHandler` aligned. Memory `unauthorized-maps-to-401` updated. **Pending: notify the frontend** (do not refresh on 403). Note: notif uses 404 for IDOR; its handler still lacks the 4.4 `code` (minor).
-- [x] T4.7. Migrate the tests to `spring-security-test` (`jwt()`/`mockJwt()`), without depending on the real issuer. **(4A — no migration was needed)** The web slice tests (`AccountControllerIntegrationTest`, `OffererAvailabilityControllerIntegrationTest`) use `@AutoConfigureMockMvc(addFilters=false)` + a direct `Long` principal; the fallback of `CurrentUser.id()`/`RateLimitSubject` keeps them green without changes. If in 4B/4C tests are added that exercise the real chain, `jwt()` will be used.
-- [x] T4.8. Review and cover the P4.3 domain rules with tests. **(4C)** The ~10 rules already had tests (asserts of the authorization exception); migrated from `UnauthorizedException` to `ForbiddenException` (services + `OffererAvailabilityControllerIntegrationTest` now expects **403**). **487 tests, BUILD SUCCESS.**
-- [x] T4.9. **Remove the monolith's global rate limiting.** **(4A + rate-limit slice 2026-11-09)** `GlobalRateLimitFilter` removed in 4A. **Now also `RateLimitingFilter`:** the auth quotas per IP (login/registration/reset, sliding window) were **ported to the gateway** (`ReactiveRedisRateLimiter.tryConsumeSliding` + `AuthRateLimitWebFilter`, `serviya.ratelimit.auth`; sliding window `.lua` + `z*` ACL for `svc-gateway-coord`). The gateway sees the client's real IP at the edge → it is the right place. In the monolith only **domain-aware** rate limiting remains: `reset-email` (per email, in `AuthController`) and the per-endpoint `@RateLimit` interceptor. Closes P3.7. **gateway 46 · monolith 489 tests.**
-
-### Acceptance criteria
-
-- [x] No own JWT verification class remains in the monolith or in notif. **Verified** (grep of `verifyWith`/`JwtTokenVerifier`/`JwtAuthenticationFilter` in `*/src/main` = empty). `JwtService` only issues.
-- [x] The JWT security configuration is **identical** in both services, except for URLs. ES256 + `iss`/`aud`/`typ`/timestamps + `roles→ROLE_*` converter; they differ only in the key source (monolith: local public key because it is the issuer; gateway and notif: the issuer's JWKS).
-- [x] All the P4.3 rules have tests. (Migrated to `ForbiddenException`/403 in 4C.)
-- [x] The existing test suites pass. Monolith **487**, notif **30**, gateway **35** — all BUILD SUCCESS.
-
-> **🎉 PHASE 4 COMPLETE (2026-11-09).** Monolith and notif are standard ES256 resource servers without their own verification; role-per-route and CORS centralized at the gateway; ownership/participation → 403; isolated network (only the gateway exposed).
-> **Minor pending items:** (a) ✅ **frontend 401→403:** no change needed — `api.js` already distinguishes (only the **401** clears the token and redirects; the **403** falls to a normal error without logging out). Phase 6 (T6.5–T6.7) will add the refresh interceptor. (c) ✅ **4.4 `code` in notif:** notif's `ErrorResponse`/handlers aligned (`code` + `correlationId` from `X-Request-Id`). (b) ✅ **total removal of `RateLimitingFilter`:** done — the auth quotas per IP were ported to the gateway (`AuthRateLimitWebFilter` + sliding window in `redis-coord`) and the monolith filter was removed (closes T4.9/P3.7).
-> **Next: Phase 5** (machine identity / `client_credentials` + internal mTLS) — it has its own blocking pending items (P5.1–P5.6) to review beforehand.
-
-### Implementation notes
-
-- **Slice 4-infra done 2026-11-09** (P4.4 materialized, **35 gateway tests green**): `docker-compose.yml` already had the gateway as the **only port** (`8080`) and `backend`/`notif` in `expose` (internal network); what was missing was making the gateway **functional** in Docker. Added:
-  - Gateway in `docker-compose.yml`: JWT validation env (`JWT_JWKS_URI`→`http://backend:8080/.well-known/jwks.json`, `JWT_ISSUER`/`JWT_AUDIENCE`/`JWT_CLOCK_SKEW`) + access to `redis-coord` (`REDIS_COORD_*`, user `svc-gateway-coord`) + `redis-net` network.
-  - Gateway `application.yaml`: `spring.data.redis.username/password` from `REDIS_COORD_USER/PASSWORD`.
-  - Redis ACL: new user `svc-gateway-coord` (`~auth:min_iat:* ~rl:*` + token bucket commands; without `z*`/`lock:*`) in `users.coord.acl.tpl` + `render-acl.sh` + `.env.example` (root and `infra/redis`).
-  - **Operation:** before `up` the ACL must be **re-rendered** (`infra/redis/acl/render-acl.sh`) to include the new user; the frontend keeps calling `:8080` (the gateway inherited that port from the monolith, so its config does not change).
-- **Slice 4A done and verified 2026-11-09** (monolith, **487 tests, BUILD SUCCESS**): the monolith is a standard resource server. `pom`: `spring-boot-starter-oauth2-resource-server`. `SecurityConfig` rewritten (ES256 decoder with local public key + roles converter, no CORS, `hasRole`→`authenticated()`, resource server; `GlobalRateLimitFilter` out, `RateLimitingFilter` in). `CurrentUser.id()` reads `jwt.getSubject()` (`Long` fallback); `RateLimitSubject` likewise. `JwtService.resolve()` and `JwtAuthenticationFilter`(+test) **removed**; `JwtServiceTest` trimmed to issuance. New `JwtAudienceValidator` (servlet). The ~10 domain rules (P4.3) and the web slice tests pass without changes.
-- **Implementation decision (monolith decoder):** it validates with the **local public key** (`JwtKeys`), not via `jwk-set-uri` to its own JWKS, to avoid an HTTP self-call and startup coupling. Config equivalent to the gateway's except for the key source (criterion "identical except URLs").
-- **Slice 4B done and verified 2026-11-09** (notifications-service, **30 tests, BUILD SUCCESS**, incl. Testcontainers integration): notif is an ES256 resource server via the issuer's JWKS. `pom`: jjwt out, `oauth2-resource-server` in. `SecurityConfig` with `withJwkSetUri` decoder + converter + validators (same pattern as the gateway); `CurrentUser.id()` reads `sub`; new `JwtAudienceValidator`. Removed `JwtTokenVerifier`/`JwtAuthenticationFilter`/test; `SecretKeys` is kept (used by `PiiAttributeConverter`). Notif's `docker-compose`: `JWT_JWKS_URI`/`ISSUER`/`AUDIENCE` instead of `JWT_SECRET`. Integration test migrated to `jwt()`. **JWT config identical in gateway and notif except that both read the JWKS; the monolith uses its local key** (it is the issuer).
+- **Slice 3A implementado y verificado 2026-11-09** (rama `api-gateway`, módulo `backend/api-gateway`): **12 tests, BUILD SUCCESS**. Resource server reactivo ES256 (`GatewaySecurityConfig` + `JwtAudienceValidator`), roles→authorities, matriz de rutas (P3.3/P3.4) y arranque tolerante. Test e2e (`ApiGatewayRoutingTest`): backends stub + `MockWebServer` sirviendo el JWKS + tokens ES256 firmados (`TestJwks`); cubre token válido→enruta, sin token/HS256/expirado/`aud`/`iss` incorrectos→401, CLIENT en ruta ADMIN→403, ADMIN→200, públicas sin token→200, CORS en el borde. Deps nuevas: `spring-boot-starter-security`, `-oauth2-resource-server`, `spring-security-test` + `mockwebserver` (test).
+- **Slice 3B implementado y verificado 2026-11-09** (módulo `backend/api-gateway`): **19 tests, BUILD SUCCESS** (7 nuevos en `MinIatReactiveJwtDecoderTest` + los 12 e2e siguen verdes). `MinIatReactiveJwtDecoder` decora el decoder base: tras validar el token, consulta `auth:min_iat:{sub}` en `redis-coord` y rechaza con `JwtValidationException` si `iat < min_iat`. **Con esto, la revocación de la Fase 2B ya surte efecto de extremo a extremo.** Deps nuevas: `spring-boot-starter-data-redis-reactive` (+ `reactor-test`) y `spring-cloud-starter-circuitbreaker-reactor-resilience4j`. Config `spring.data.redis.*` (host/port/timeout; creds del ACL `svc-gateway-coord` por env en prod).
+- **P3.1 con circuit breaker (implementado):** la consulta a `min_iat` va envuelta en un `CircuitBreaker` Resilience4j (`redis-coord`: ventana 10, mínimo 5, 50% de fallo, 5 s abierto) con la fuente en `Mono.defer`, así al abrir **corta al instante sin intentar la conexión** (no paga el timeout por request en el hot-path). **Fail-open** tanto ante error como con el breaker abierto, con métrica de alerta `gateway.min_iat.check{result=error|breaker-open|revoked|allowed|no-key}`. Verificado que el breaker abierto no vuelve a tocar Redis.
+- **Slice 3C implementado y verificado 2026-11-09** (módulo `backend/api-gateway`): **23 tests, BUILD SUCCESS**. Formato de error 4.4 uniforme en 401/403 con enum `GatewayErrorCode` y `WWW-Authenticate`. Tests: e2e cubre `TOKEN_MISSING`/`TOKEN_EXPIRED`/`TOKEN_INVALID`/`FORBIDDEN` con forma del cuerpo; unit (`GatewayAuthenticationEntryPointTest`) cubre `TOKEN_REVOKED` y el reto Bearer. El `correlationId` se lee de `X-Correlation-Id` si viene (lo pondrá T3.10) o se genera.
+- **Slice 3D implementado y verificado 2026-11-09** (módulo `backend/api-gateway`): **26 tests, BUILD SUCCESS**. `CorrelationIdWebFilter` (T3.10) + verificación del passthrough de `Authorization` (T3.11). El correlation id corre antes de Security, así el cuerpo de error 4.4 queda correlacionado con los logs de los servicios.
+- **Slice 3E implementado y verificado 2026-11-09** (módulo `backend/api-gateway`): **34 tests, BUILD SUCCESS**. Techo global `api-default` portado al gateway (`ReactiveRedisRateLimiter` + `GlobalRateLimitWebFilter`), mismo `.lua`/clave/política que el monolito, modo OPEN, breaker `redis-coord` compartido. 429 con cuerpo 4.4. El retiro del `GlobalRateLimitFilter` del monolito es T4.9 (Fase 4).
+- **Fase 3 (código) COMPLETA 2026-11-09** (módulo `backend/api-gateway`, **35 tests, BUILD SUCCESS**): T3.1–T3.12 hechos. T3.8 cerrado con el `globalcors` por entorno (placeholder de prod pendiente de dominio real, P3.6). **Queda solo la verificación e2e en staging, que el plan agrupa en la Fase 6.** Siguiente: **Fase 4** (servicios como resource servers estándar: el monolito y notif validan el JWT con la misma config JWKS/ES256, se elimina su verificación propia y se retira el `GlobalRateLimitFilter` del monolito, T4.9).
 
 ---
 
-## Integration with the chat microservice (merge of `main`, 2026-11-09)
+## Fase 4: Servicios como resource servers estándar
 
-When bringing `origin/main` (PR #56, the chat team) into the `api-gateway` branch, overlaps with the gateway/compose/ACL appeared. Findings and resolutions:
+**Objetivo:** el monolito y notif verifican el JWT con la misma configuración estándar (JWKS + ES256). Se elimina todo el código de verificación propio. Los servicios conservan solo la autorización de dominio.
 
-1. **The chat WebSocket authenticates with a TICKET in the query, not Bearer.** The handshake `GET /api/chat/v1/ws?ticket=...` does not carry `Authorization` (browsers cannot set it in WS). Our `anyExchange().authenticated()` chain would reject it with 401. **Resolution:** `/api/chat/v1/ws` → `permitAll` at the gateway (the chat-service validates the one-time ticket). ⚠️ *Gap:* the gateway does NOT apply `min_iat` to the WS handshake; live revocation of a long WS connection is the chat's responsibility (ticket TTL + connection lifecycle).
-2. **Chat JWKS (P3.3 is kept).** The chat read the JWKS at `gateway:8080/.well-known/jwks.json`, but **P3.3 says the JWKS is private and is not exposed at the edge**. **Resolution (user decision):** the JWKS is NOT opened at the gateway; the chat reads it **directly from the monolith** (`backend:8080/.well-known/jwks.json`) over the internal network, just like notif. The default was changed in `chat-service/application.yaml`, `docker-compose.yml` and `.env.example`. **Verified:** the chat already validates fully (`JwtDecoderConfig`: ES256 + `typ=at+jwt` + `iss` + `aud` + timestamps; `JwtTokenValidationTest` green). It is as aligned as notif/gateway.
-3. **Duplicated correlation (two filters, two headers).** The chat added `CorrelationIdFilter` (`GlobalFilter`, `X-Request-Id`) and we added `CorrelationIdWebFilter` (`WebFilter`, `X-Correlation-Id`). **Resolution:** unified on **`X-Request-Id`**; **our `WebFilter` is kept** (it runs before Security ⇒ it covers the edge 401/403, which the chat's `GlobalFilter` does not reach) by renaming its header, the chat's `CorrelationIdFilter` is **removed**, and the error writers (`GatewayErrorWriter`, `GlobalExceptionHandler`, `RestAccessErrorHandler`) read `X-Request-Id`.
-4. **Origin:** the chat's `OriginHeaderFilter` is adopted (it removes `Origin` except in the WS handshake, which validates origin) instead of `RemoveRequestHeader=Origin`. It partially covers P2.2.
-5. **ACL / compose / env:** both ACL users merged (`svc-gateway-coord` + `chat`), both services and passwords. The chat's `render-acl.sh` already fixes `chmod` 640→644 (the container reads the ACL as uid 999).
-6. **Monolith:** `banUser`/`deleteUser` now do **both** `sessionRevocationService.revokeAllSessions(...)` (ours) **and** `chatEventPublisher.user{Suspended,Deleted}(...)` (chat). They coexist without conflict.
-7. **Alignment OK:** the chat is an ES256/JWKS resource server (its docs had already been aligned), consistent with Phase 4.
+**Prerrequisitos:** Fases 1 y 3 completas.
 
-**Decisions applied:** (1) WS → `permitAll` at the gateway (approved); (2) JWKS is **NOT** exposed at the gateway (P3.3 is kept) → the chat reads it from the monolith. Missing: build + tests of the full merge and commit.
+### Pendientes bloqueantes
 
-## Phase 5: Machine identity (service to service)
+- [x] **P4.1. ¿Los servicios también chequean `min_iat`?**
+  Decisión: **No.** El chequeo de `min_iat` vive solo en el gateway (fila 11). Los servicios no tocan `redis-coord` para auth. El aislamiento de red (P3.8) + mTLS futuro (fila 14) es la garantía de que nadie llega a un servicio sin pasar por el gateway.
+- [x] **P4.2. ¿Se mantienen las reglas de rol por ruta en los servicios?**
+  Decisión (2026-11-08, fila #8): **No.** Los servicios **dejan de verificar roles**; el rol-por-ruta vive **solo** en el gateway. Los servicios conservan **solo las reglas de dominio** (propiedad/participación de recursos: "el oferente solo edita su servicio", "solo el participante ve la solicitud"). **Control compensatorio:** los servicios quedan inalcanzables desde internet (P3.8) y, a futuro, **mTLS interno** gateway↔servicios (fila 14). Esta decisión se **preserva**. *Nota:* quita la defensa en profundidad de autorización → P3.8 pasa de recomendación a invariante duro; por eso el mTLS.
+- [x] **P4.3. Inventario de reglas de autorización de dominio** existentes (por ejemplo, "el vendedor solo edita sus productos", "solo el comprador califica su pedido"), para confirmar que ninguna se pierde al quitar el filtro propio.
+  Decisión/inventario (2026-11-09, verificado en código — todas usan `CurrentUser.id()` = `sub` del JWT y **se quedan** en los servicios; ninguna es rol-por-ruta):
+  - **services / `MarketplaceService`:** editar/activar/desactivar/borrar servicio → dueño (`requesterId == service.offererId`).
+  - **profiles / `AddressService`:** editar/borrar dirección → dueño (`requesterId == address.userId`).
+  - **profiles / `OffererAvailabilityService`:** editar/borrar franja → dueño (`requesterId == slot.offererId`).
+  - **requests / `ServiceRequestCommandService`:** `requireOwnership(ownerId, actorId)` + `requireParticipant`; cancel distingue cliente/oferente.
+  - **requests / `ServiceRequestQueryService`:** ver detalle → participante **o admin** (`!isAdmin && !isParticipant`).
+  - **requests / `RescheduleProposalService`:** `requireOwnership` + participante (cliente/oferente).
+  - **reports / `RequestReportService`:** crear reporte sobre una solicitud → participante.
+  - **feedback / `ServiceFeedbackService`:** feedback de servicio → solo el cliente de la solicitud.
+  - **feedback / `ClientFeedbackService`:** feedback al cliente → solo el oferente de la solicitud.
+  - **admin / `AdminActionGuard`:** `requireNotSelf` (un admin no se banea/elimina) + "debe quedar otro admin activo".
+  - **Bypass admin de grano fino:** `CurrentUser.isAdmin()` (lee `ROLE_ADMIN` de las authorities) se usa en `ServiceRequestQueryService` → el converter del resource server **debe** seguir mapeando `roles`→`ROLE_*` (igual que el gateway) para que siga funcionando.
+  - **Hallazgo para T4.6:** hoy TODAS estas reglas lanzan `UnauthorizedException`→**401**. Separar ownership/participación a **403** (decisión #12/M10) exige una **excepción distinta** (p. ej. `ForbiddenException`→403) y remapear ~10 sitios, **distinguiéndolas** de las `UnauthorizedException` que SÍ son autenticación (login inválido, baneado, refresh) y siguen en 401.
 
-**Objective:** calls between services without a user behind them (the monolith calling notif, jobs, internal processes) authenticate with service tokens, without open internal endpoints.
+- [x] **P4.4 (añadido 2026-11-09). Exposición de red durante la Fase 4.** Decisión del usuario: **cablear el gateway como única entrada ahora** (no diferir a Fase 7). El gateway entra en `docker-compose.yml` como único puerto publicado; monolito y notif dejan de mapearse al host (solo red interna). Así P3.8 (control compensatorio de la decisión #8) es real desde que el monolito pierde su rol-gating, no una promesa futura.
 
-**Prerequisites:** Phases 1 and 4 complete.
+### Tareas
 
-### Blocking pending items
+- [x] T4.1. Monolito: agregar `spring-boot-starter-oauth2-resource-server` y la misma configuración de T3.1 a T3.4 (versión servlet). **(4A)** Decoder ES256 construido con la **clave pública local** del emisor (`JwtKeys`, sin auto-llamada HTTP al JWKS) + `typ`/`iss`/`aud`/timestamps; converter `roles→ROLE_*`.
+- [x] T4.2. Monolito: **eliminar** `JwtService.resolve(...)` y `JwtAuthenticationFilter`. `JwtService` queda solo como emisor (hasta la Fase 8). **Eliminar también** las reglas de **rol por ruta** del `SecurityConfig`. **(4A)** Hechas: `JwtAuthenticationFilter` y su test borrados, `resolve()` eliminado; los `hasRole("ADMIN")` (admin/**, reports actions, GET reports, POST categories) pasan a `authenticated()`. La revalidación de roles/estado por petición (M34) desaparece con el filtro.
+- [x] T4.3. Notif: misma configuración y **eliminar** `JwtTokenVerifier` y su filtro. **(4B)** Notif pasa de **HS256 a resource server ES256** leyendo el JWKS del emisor (`withJwkSetUri`, como el gateway; notif no es el emisor). Eliminados `JwtTokenVerifier`, `JwtAuthenticationFilter` (+`JwtTokenVerifierTest`) y las deps jjwt. `CurrentUser.id()` lee `jwt.getSubject()` (fallback `Long`). Config `serviya.security.jwt.*` (sin `JWT_SECRET`). El test de integración migró a `jwt()` (post-procesador de `spring-security-test`). **Importante:** notif estaba roto para los tokens ES256 (seguía en HS256 desde la Fase 1); esto lo arregla.
+- [x] T4.4. Obtener el userId en el código de dominio desde `Jwt#getSubject()` mediante un único helper o adaptador por servicio. **(4A)** Se mantiene la **misma API `CurrentUser.id()`** cambiando sus tripas para leer `jwt.getSubject()` (con fallback a un principal `Long` para los tests de slice web) → los ~N controladores y las ~10 reglas de dominio no se tocaron. `RateLimitSubject.of` también actualizado para el principal `Jwt`.
+- [x] T4.5. Quitar la configuración CORS de los servicios (queda en el gateway). **(4A)** CORS retirado del `SecurityConfig` del monolito.
+- [x] T4.6. Aplicar el formato de error 4.4 en las respuestas 401/403 de los servicios. **Cambio de comportamiento (decisión #12 / M10).** **(4C)** Nueva `ForbiddenException`→**403** (`code: FORBIDDEN`); los ~10 sitios de propiedad/participación (MarketplaceService, AddressService, OffererAvailabilityService, ServiceRequest*Service, RescheduleProposalService, RequestReportService, Service/ClientFeedbackService) migraron de `UnauthorizedException` a `ForbiddenException`. La autenticación (login/baneo/refresh) **sigue 401** (`UnauthorizedException`, `code: UNAUTHORIZED`). `ErrorResponse` ampliado con `code`+`correlationId` (4.4; conserva `path`/`timestamp`); `GlobalExceptionHandler` y `RestAccessErrorHandler` alineados. Memoria `unauthorized-maps-to-401` actualizada. **Pendiente: avisar al frontend** (no refrescar ante 403). Nota: notif usa 404 para IDOR; su handler aún sin `code` 4.4 (menor).
+- [x] T4.7. Migrar los tests a `spring-security-test` (`jwt()`/`mockJwt()`), sin depender del emisor real. **(4A — no hizo falta migrar)** Los tests de slice web (`AccountControllerIntegrationTest`, `OffererAvailabilityControllerIntegrationTest`) usan `@AutoConfigureMockMvc(addFilters=false)` + un principal `Long` directo; el fallback de `CurrentUser.id()`/`RateLimitSubject` los mantiene verdes sin cambios. Si en 4B/4C se añaden tests que ejerciten la cadena real, se usará `jwt()`.
+- [x] T4.8. Revisar y cubrir con tests las reglas de dominio de P4.3. **(4C)** Las ~10 reglas ya tenían tests (asserts de la excepción de autorización); migrados de `UnauthorizedException` a `ForbiddenException` (servicios + `OffererAvailabilityControllerIntegrationTest` ahora espera **403**). **487 tests, BUILD SUCCESS.**
+- [x] T4.9. **Retirar el rate limiting global del monolito.** **(4A + rate-limit slice 2026-11-09)** `GlobalRateLimitFilter` retirado en 4A. **Ahora también el `RateLimitingFilter`**: las cuotas de auth por IP (login/registro/reset, ventana deslizante) se **portaron al gateway** (`ReactiveRedisRateLimiter.tryConsumeSliding` + `AuthRateLimitWebFilter`, `serviya.ratelimit.auth`; `.lua` de ventana deslizante + ACL `z*` para `svc-gateway-coord`). El gateway ve la IP real del cliente en el borde → es el sitio correcto. En el monolito queda solo el rate limiting **domain-aware**: `reset-email` (por correo, en `AuthController`) y el interceptor `@RateLimit` por endpoint. Cierra P3.7. **gateway 46 · monolito 489 tests.**
 
-- [ ] **P5.1. Inventory of current service-to-service calls:** who calls whom, with which endpoint and how it authenticates today.
-  Decision: _(note)_ today the synchronous surface is **small**: monolith→notif is already **asynchronous** (transactional outbox → RabbitMQ, not a REST call). Most internal traffic is gateway→services. **But** this surface **will grow** with the auth separation (the gateway/services querying identity, `client_credentials`, the chat, etc.), so Phase 5 is kept as a future investment even though today it touches little.
-- [ ] **P5.2. Service token format.** Proposal: same issuer and same key, `sub = "service:<name>"`, `scope` claim (for example `notifications:send`), no user `roles` and with a short lifetime.
-  Decision:
-- [ ] **P5.3. Client authentication to identity:** `client_secret` (simpler) or `private_key_jwt` (more secure). Where the secrets are stored (same as P1.1).
-  Decision:
-- [ ] **P5.4. Internal calls:** do they go through the gateway or directly over the internal network? If they go directly, the receiving service validates the token (it already does with Phase 4).
-  Decision:
-- [ ] **P5.5. Asynchronous messaging** (if it exists or is introduced in Phase 8): the producer includes `userId` in the message and the broker is protected with its own credentials. JWTs are not forwarded in messages.
-  Decision:
-- [ ] **P5.6. Internal mTLS gateway↔services (decision #14, to be preserved).** Since role-per-route lives only at the gateway and the services no longer verify roles, network isolation is a hard invariant (P3.8). Internal mTLS is the compensating control: it mutually authenticates gateway and services and encrypts internal traffic, so that an attacker on the internal network cannot skip the gateway. Define the internal CA, certificate issuance/rotation and termination point (sidecar/mesh or Spring native). *It does not block Phases 1–4; it is later hardening.*
-  Decision:
+### Criterios de aceptación
 
-### Tasks
+- [x] No queda ninguna clase propia de verificación de JWT en el monolito ni en notif. **Verificado** (grep de `verifyWith`/`JwtTokenVerifier`/`JwtAuthenticationFilter` en `*/src/main` = vacío). `JwtService` solo emite.
+- [x] La configuración de seguridad JWT es **idéntica** en ambos servicios, salvo URLs. ES256 + `iss`/`aud`/`typ`/timestamps + converter `roles→ROLE_*`; difieren solo en el origen de la clave (monolito: clave pública local porque es el emisor; gateway y notif: JWKS del emisor).
+- [x] Todas las reglas de P4.3 tienen tests. (Migrados a `ForbiddenException`/403 en 4C.)
+- [x] Las suites de tests existentes pasan. Monolito **487**, notif **30**, gateway **35** — todo BUILD SUCCESS.
 
-- [ ] T5.1. `POST /oauth/token` endpoint with `grant_type=client_credentials` in the identity module (client registration in a database or configuration, with the secret hashed).
-- [ ] T5.2. In the calling services: an HTTP client that obtains and caches the service token, and renews it before it expires (Spring `OAuth2AuthorizedClientManager` with `client_credentials`).
-- [ ] T5.3. In the receivers: rules that require the corresponding scope on the internal endpoints (`hasAuthority("SCOPE_notifications:send")`).
-- [ ] T5.4. Ensure that a **user** token cannot call service endpoints, and vice versa.
+> **🎉 FASE 4 COMPLETA (2026-11-09).** Monolito y notif son resource servers ES256 estándar sin verificación propia; rol-por-ruta y CORS centralizados en el gateway; ownership/participación → 403; red aislada (solo el gateway expuesto).
+> **Pendientes menores:** (a) ✅ **frontend 401→403:** sin cambio necesario — `api.js` ya distingue (solo el **401** limpia el token y redirige; el **403** cae a un error normal sin desloguear). La Fase 6 (T6.5–T6.7) añadirá el interceptor de refresh. (c) ✅ **`code` 4.4 en notif:** `ErrorResponse`/handlers de notif alineados (`code` + `correlationId` de `X-Request-Id`). (b) ✅ **retiro total de `RateLimitingFilter`:** hecho — las cuotas de auth por IP se portaron al gateway (`AuthRateLimitWebFilter` + ventana deslizante en `redis-coord`) y el filtro del monolito se eliminó (cierra T4.9/P3.7).
+> **Siguiente: Fase 5** (identidad de máquina / `client_credentials` + mTLS interno) — tiene pendientes bloqueantes propios (P5.1–P5.6) a revisar antes.
 
-### Acceptance criteria
+### Notas de implementación
 
-- [ ] Each P5.1 call works with a service token.
-- [ ] Test: an internal endpoint without a token, or with a user token, responds 401/403.
-- [ ] No "internal" endpoint remains without authentication.
-
-### Implementation notes
-_(complete during implementation)_
-
----
-
-## Phase 6: Observability, frontend and end-to-end tests
-
-**Objective:** have everything needed to operate and verify the system before the cut.
-
-**Prerequisites:** Phases 1 to 5 complete in staging.
-
-### Blocking pending items
-
-- [x] **P6.1. Where the security audit is stored.**
-  Decision (2026-11-09): **own `security_audit` table** in the monolith **+ structured JSON logs** with `correlationId` (collectable later by a collector). Light and sufficient pre-prod; SIEM and formal retention policy are defined in prod.
-- [x] **P6.2. Metrics and alerting tool** and thresholds.
-  Decision (2026-11-09): **Micrometer → Prometheus** (actuator `/prometheus`) + **Grafana**. Thresholds: 401/403 rate by code, Redis failures (`redis-coord` breaker open), errors obtaining the JWKS, refresh reuses, `min_iat` check latency. (The gateway already emits `gateway.min_iat.check` and `gateway.ratelimit.decision`.)
-- [x] **P6.3. Owner of the frontend change.**
-  Decision (2026-11-09): the team itself (whoever leads this migration). The frontend slice is addressed **first** in Phase 6.
-
-### Tasks
-
-**Audit and observability**
-- [x] T6.1. Audit events with userId, IP, user agent, date and result. **(6-obs-B)** `security_audit` table (`ddl-auto`) + `SecurityAuditService` (best effort, does not break the business) + `REQUIRES_NEW` adapter (the event is persisted even if the business operation throws). IP/UA/correlationId from the request context (`AuditContextFilter`). **Wired** into: `LOGIN_SUCCESS`/`LOGIN_FAILURE`, `REFRESH`, **`REFRESH_REUSE_DETECTED`**, `LOGOUT`, `LOGOUT_ALL`, `BAN`, `ROLE_REVOKE`, `PASSWORD_CHANGE`, `PASSWORD_RESET`, `ACCOUNT_DELETE`. Tokens and passwords are not logged (rule #5). (`jti` in the event: minor pending.)
-- [x] T6.2. Metrics: 401/403 rate by code, `min_iat` check latency, Redis errors, errors obtaining the JWKS, refresh per minute and detected reuses. **(6-obs-A + 6-obs-C)** **Prometheus** endpoint in the 3 Java services, separate management port 9090 NOT published. **401/403/429 by code** via `gateway.auth.error{status,code}`. **Redis errors** via `gateway.min_iat.check{result=error|breaker-open}` + `gateway.ratelimit.decision`. **(6-obs-C)** **`min_iat` latency** = `gateway.min_iat.latency` (Timer in `MinIatReactiveJwtDecoder`); **JWKS/decoding errors** = `gateway.jwt.decode{result=error}` (delegated decoder failure); **refresh/minute and reuses** = `security.audit.event{type=REFRESH|REFRESH_REUSE_DETECTED}` (from the audit adapter, 6-obs-B).
-- [x] T6.3. Alerts according to P6.2. **(6-obs-C)** `documents/software-architecture/microservicios/observability/prometheus-alerts.yml`: refresh reuse (critical), failed login spike, `min_iat` in fail-open, redis-coord breaker open, decoding/JWKS error spike, high `min_iat` latency, 401 wall. They are **authored** now; they are deployed with the stack in Phase 7.
-- [x] T6.4. Correlation ID (`X-Request-Id`) in the logs. **(6-obs-C)** Servlet services: MDC `requestId` via `AuditContextFilter` (monolith) and `CorrelationIdMdcFilter` (notif) + `logging.pattern.level: "%5p [%X{requestId:-}]"`. *(Reactive gateway: the reactor-context→MDC bridge remains as a minor refinement; the id already travels in the `X-Request-Id` header propagated by `CorrelationIdWebFilter`, so end-to-end correlation works from the monolith/notif.)*
-
-**Frontend** — **(slice 6-frontend done 2026-11-09; `api.js` + sidebars; lint/build green)**
-- [x] T6.5. HTTP interceptor: on a 401, refresh **only once** and retry. If the refresh fails, go to login. **(`doRequest` with `isRetry`: authenticated 401 → `tryRefresh()` → retry; if it fails → `clearToken`+`/login`.)**
-- [x] T6.6. **Single shared refresh:** if several requests receive a 401 at the same time, they all wait for the same refresh promise. **(`refreshPromise` at module level, single-flight.)**
-- [x] T6.7. Distinguish 401 (refresh) from 403 (show "no permission"). **(The 403 falls to the generic error with `code=FORBIDDEN`; it neither refreshes nor logs out.)**
-- [x] T6.8. Refresh handling according to P2.1 (automatic cookie). **(`credentials:'include'` in `fetch`: it receives the cookie on login/register and sends it on `/auth/refresh` and `/auth/logout`.) Also: `authApi.logout()` (revokes the family + clears the cookie) wired into both sidebars.**
-
-**End-to-end tests (in staging)**
-- [ ] T6.9. Login → navigation → access expiration → transparent refresh.
-- [ ] T6.10. Ban a user with an active session → their next request returns 401 and the refresh fails.
-- [ ] T6.11. Remove a role → immediate 401 and, after the refresh, the role is no longer there.
-- [ ] T6.12. acquireRole → immediate access to the new role.
-- [ ] T6.13. Refresh reuse → session revoked and alert triggered.
-- [ ] T6.14. Full key rotation (P1.2) without errors for the users.
-- [ ] T6.15. Redis down → behavior according to P3.1.
-- [ ] T6.16. Service-to-service calls of P5.1.
-- [ ] T6.17. Basic load test of the gateway with the `min_iat` check active.
-
-**Contract tests (M24 — the migration's safety net)**
-
-> STATE §6.1/M24(e) asks for contract tests between the gateway and each service and on the event schemas. This migration creates exactly that seam (the gateway validates and routes; the services assume a token and header contract), so the contract is fixed as a **versioned artifact**, not just as ad-hoc tests.
-
-- [ ] T6.18. Choose a tool (**Spring Cloud Contract** for the Java side; **Pact** if the Python chat is to be included) and leave it in the `pom`/CI.
-- [ ] T6.19. **Token and edge header contract** as a shared artifact: mandatory access token claims (contract 4.1), `typ: at+jwt`, `alg: ES256`, and the headers the gateway guarantees/injects (`Authorization` intact, `X-Correlation-Id`). One test per service verifies that it rejects a token that violates the contract (alg != ES256, incorrect `aud`, invalid signature) and accepts a valid one.
-- [ ] T6.20. **JWKS contract**: the issuer publishes a JWKS with the expected shape (ES256, `kid`, without the private parameter `d`); the verifiers (gateway, monolith, notif, chat) have a test that consumes that contract.
-- [ ] T6.21. **4.4 error contract**: gateway and services respond with the same error JSON and the same codes (`TOKEN_EXPIRED`, `TOKEN_REVOKED`, `FORBIDDEN`, `RATE_LIMITED`, …) for each case.
-- [ ] T6.22. Integrate the contract tests into CI as a gate (they fail the build if a producer breaks a consumer's contract).
-
-### Acceptance criteria
-
-- [ ] All the T6.9 to T6.17 scenarios pass in staging.
-- [ ] The dashboards and alerts are active in staging.
-- [ ] The contract tests (T6.18–T6.22) pass and are integrated into CI as a gate; breaking the token, JWKS or error contract fails the build.
-
-### Implementation notes
-
-- **Nuanced prerequisite (2026-11-09):** although the plan asks for "Phases 1–5", **most of Phase 6 does NOT depend on Phase 5** (machine identity). Frontend (T6.5–T6.8), observability (T6.1–T6.4) and contract tests (T6.18–T6.22) depend only on Phases 1–4 (done). Only the e2e in staging (T6.9–T6.17, especially T6.16 service-to-service) needs Phase 5 + a deployed staging environment. **Agreed order:** (1) frontend → (2) observability → (3) contract tests → (4) e2e when there is staging.
-- **The chat enters Phase 6:** it is already part of the system, so the contract tests (T6.19–T6.21: token/JWKS/error) and the e2e include its auth (REST Bearer + `min_iat`; WS handshake by ticket). Its JWT validation is already complete (`JwtDecoderConfig`: ES256+`typ`+`iss`+`aud`+timestamps, verified).
-
-**Slice 6-frontend (start, agreed — depends only on Phases 1–4):**
-Current state (`frontend/serviya/src/shared/api.js`): token in `localStorage`; on **401** it does `clearToken()`+redirect to `/login`; there is **no** refresh and it does **not** use `credentials:'include'` (the HttpOnly refresh cookie is neither sent nor received). It already reads `code` from errors (for the chat) → compatible with the 4.4 `code` that the monolith and notif now send.
-- **T6.8 (cookie):** `fetch` with `credentials:'include'` on login/register (to **receive** the refresh Set-Cookie) and on `/auth/refresh` and `/auth/logout` (to **send** it). The cookie is `SameSite=Strict; Path=/api/v1/auth`; in dev `localhost:5173→:8080` is same-site, so it travels.
-- **T6.5 (interceptor):** on a **401** in an authenticated request, instead of logging out: call **once** `POST /api/v1/auth/refresh`; if it returns a new access → `saveToken` + **retry** the original request; if the refresh fails → `clearToken` + go to `/login`.
-- **T6.6 (single shared refresh):** a module-level `refreshPromise`; if there is a refresh in flight, concurrent 401s wait for the SAME promise (avoids a refresh storm and race rotations).
-- **T6.7 (401 vs 403):** the **403** does NOT refresh or log out (it is already the behavior: it falls to a normal error with `code=FORBIDDEN`); show "no permission". Only the **401** triggers the refresh.
-- **logout:** `POST /api/v1/auth/logout` (sends the cookie; the backend revokes the family and clears the cookie) + local `clearToken()`. Optional: `logout-all` → `POST /api/v1/users/.../logout-all`? (actually `/api/v1/auth/logout-all`, authenticated).
-- **Verification:** manual in the browser (login → wait for the 15m access expiration or force a 401 → see the transparent refresh; ban the user → the next refresh fails → login).
-
-**Observability in sub-slices (agreed 2026-11-09, light P6.1/P6.2 approach):**
-- **6-obs-A done 2026-11-09** (gateway 47 · notif 30 tests): Prometheus endpoint in the 3 Java services (management port 9090 not published) + `gateway.auth.error{status,code}` counter (401/403/429 rate). Dep `micrometer-registry-prometheus` in notif and gateway (the monolith already had it).
-- **6-obs-B done 2026-11-09** (monolith **491 tests**, ArchUnit green): `security_audit` table + `SecurityAuditService` + adapter (`REQUIRES_NEW`) with the metric `security.audit.event{type,result}` (from here come "refresh/minute" = `REFRESH` events and "detected reuses" = `REFRESH_REUSE_DETECTED`, closing that part of T6.2). Wired into the 11 auth events. IP/UA/correlationId context via `AuditContextFilter`. All in `shared/audit` (like `shared/ratelimit`). Tests: `SecurityAuditServiceTest` + verify of the reuse in `RefreshTokenServiceTest`; 4 `@InjectMocks` tests gained the mock.
-  - **✅ Rollback bug FIXED 2026-11-09:** `RefreshTokenService.refresh` now has `@Transactional(noRollbackFor = UnauthorizedException.class)`. Before, the paths that **revoke the family and then throw** (reuse detected, banned/deleted account) reverted the revocation when the `UnauthorizedException` propagated → the stolen family was not revoked. With `noRollbackFor` the revocation is **committed**; the throws that do not touch the DB (absent/invalid/expired token) commit an empty tx. *(Minor pending: a transactional integration test would reinforce it; correctness is given by the annotation semantics.)*
-- **6-obs-C done 2026-11-09** (gateway **49 tests**, notif **30**, monolith compiles): **`min_iat` latency** metric (`gateway.min_iat.latency`) + **decoding/JWKS errors** counter (`gateway.jwt.decode{result=error}`) in the gateway; **Prometheus alert rules** (T6.3, `observability/prometheus-alerts.yml`); **correlation-id in the logs** of the servlet services (T6.4, MDC `requestId` + pattern). Closes T6.2/T6.3/T6.4. Minor pending: reactor→MDC bridge in the gateway. Grafana/dashboards and deployment of the observability stack go with staging (Phase 7).
-- **Phase 6 observability COMPLETE** (6-obs-A/B/C). Only the e2e in staging of Phase 6 is missing (goes with Phase 7).
+- **Slice 4-infra hecho 2026-11-09** (P4.4 materializado, **35 tests del gateway en verde**): el `docker-compose.yml` ya tenía al gateway como **único puerto** (`8080`) y a `backend`/`notif` en `expose` (red interna); faltaba hacer **funcional** al gateway en Docker. Añadido:
+  - Gateway en `docker-compose.yml`: env de validación JWT (`JWT_JWKS_URI`→`http://backend:8080/.well-known/jwks.json`, `JWT_ISSUER`/`JWT_AUDIENCE`/`JWT_CLOCK_SKEW`) + acceso a `redis-coord` (`REDIS_COORD_*`, usuario `svc-gateway-coord`) + red `redis-net`.
+  - Gateway `application.yaml`: `spring.data.redis.username/password` desde `REDIS_COORD_USER/PASSWORD`.
+  - Redis ACL: nuevo usuario `svc-gateway-coord` (`~auth:min_iat:* ~rl:*` + comandos del token bucket; sin `z*`/`lock:*`) en `users.coord.acl.tpl` + `render-acl.sh` + `.env.example` (raíz e `infra/redis`).
+  - **Operación:** antes del `up` hay que **re-renderizar** el ACL (`infra/redis/acl/render-acl.sh`) para incluir el nuevo usuario; el frontend sigue llamando a `:8080` (el gateway heredó ese puerto del monolito, así que su config no cambia).
+- **Slice 4A hecho y verificado 2026-11-09** (monolito, **487 tests, BUILD SUCCESS**): el monolito es resource server estándar. `pom`: `spring-boot-starter-oauth2-resource-server`. `SecurityConfig` reescrito (decoder ES256 con clave pública local + converter roles, sin CORS, `hasRole`→`authenticated()`, resource server; `GlobalRateLimitFilter` fuera, `RateLimitingFilter` dentro). `CurrentUser.id()` lee `jwt.getSubject()` (fallback `Long`); `RateLimitSubject` idem. `JwtService.resolve()` y `JwtAuthenticationFilter`(+test) **eliminados**; `JwtServiceTest` recortado a la emisión. Nuevo `JwtAudienceValidator` (servlet). Las ~10 reglas de dominio (P4.3) y los tests de slice web pasan sin cambios.
+- **Decisión de implementación (decoder del monolito):** valida con la **clave pública local** (`JwtKeys`), no vía `jwk-set-uri` a su propio JWKS, para evitar una auto-llamada HTTP y el acople de arranque. Config equivalente a la del gateway salvo el origen de la clave (criterio "idéntica salvo URLs").
+- **Slice 4B hecho y verificado 2026-11-09** (notifications-service, **30 tests, BUILD SUCCESS**, incl. integración Testcontainers): notif es resource server ES256 vía JWKS del emisor. `pom`: fuera jjwt, dentro `oauth2-resource-server`. `SecurityConfig` con decoder `withJwkSetUri` + converter + validadores (mismo patrón que el gateway); `CurrentUser.id()` lee `sub`; nuevo `JwtAudienceValidator`. Eliminados `JwtTokenVerifier`/`JwtAuthenticationFilter`/test; `SecretKeys` se conserva (lo usa `PiiAttributeConverter`). `docker-compose` del notif: `JWT_JWKS_URI`/`ISSUER`/`AUDIENCE` en vez de `JWT_SECRET`. Test de integración migrado a `jwt()`. **Config JWT idéntica en gateway y notif salvo que ambos leen el JWKS; el monolito usa su clave local** (es el emisor).
 
 ---
 
-## Phase 7: Big-bang cut
+## Integración con el microservicio de chat (merge de `main`, 2026-11-09)
 
-**Objective:** move production to the new scheme in a single coordinated deployment. **It does not include the identity extraction (Phase 8).**
+Al traer `origin/main` (PR #56, el equipo de chat) a la rama `api-gateway` aparecieron solapes con el gateway/compose/ACL. Hallazgos y resoluciones:
 
-**Prerequisites:** Phases 1 to 6 complete and verified in staging.
+1. **WebSocket del chat autentica con TICKET en la query, no Bearer.** El handshake `GET /api/chat/v1/ws?ticket=...` no lleva `Authorization` (los navegadores no pueden ponerlo en WS). Nuestra cadena `anyExchange().authenticated()` lo rechazaría con 401. **Resolución:** `/api/chat/v1/ws` → `permitAll` en el gateway (el chat-service valida el ticket de un solo uso). ⚠️ *Gap:* el gateway NO aplica `min_iat` al handshake WS; la revocación en vivo de una conexión WS larga es responsabilidad del chat (TTL del ticket + ciclo de vida de la conexión).
+2. **JWKS del chat (P3.3 se mantiene).** El chat leía el JWKS en `gateway:8080/.well-known/jwks.json`, pero **P3.3 dice que el JWKS es privado y no se expone en el borde**. **Resolución (decisión del usuario):** NO se abre el JWKS en el gateway; el chat lo lee **directo del monolito** (`backend:8080/.well-known/jwks.json`) por la red interna, igual que notif. Cambiado el default en `chat-service/application.yaml`, `docker-compose.yml` y `.env.example`. **Verificado:** el chat ya valida completo (`JwtDecoderConfig`: ES256 + `typ=at+jwt` + `iss` + `aud` + timestamps; `JwtTokenValidationTest` en verde). Está tan alineado como notif/gateway.
+3. **Correlación duplicada (dos filtros, dos cabeceras).** El chat añadió `CorrelationIdFilter` (`GlobalFilter`, `X-Request-Id`) y nosotros `CorrelationIdWebFilter` (`WebFilter`, `X-Correlation-Id`). **Resolución:** unificado en **`X-Request-Id`**; se **conserva nuestro `WebFilter`** (corre antes de Security ⇒ cubre los 401/403 del borde, que el `GlobalFilter` del chat no alcanza) renombrando su cabecera, se **elimina** el `CorrelationIdFilter` del chat, y los escritores de error (`GatewayErrorWriter`, `GlobalExceptionHandler`, `RestAccessErrorHandler`) leen `X-Request-Id`.
+4. **Origin:** se adopta el `OriginHeaderFilter` del chat (retira `Origin` salvo en el handshake WS, que valida origen) en vez del `RemoveRequestHeader=Origin`. Cubre parcialmente P2.2.
+5. **ACL / compose / env:** fusionados ambos usuarios ACL (`svc-gateway-coord` + `chat`), ambos servicios y contraseñas. `render-acl.sh` del chat ya corrige el `chmod` 640→644 (el contenedor lee el ACL como uid 999).
+6. **Monolito:** `banUser`/`deleteUser` ahora hacen **ambos** `sessionRevocationService.revokeAllSessions(...)` (nuestro) **y** `chatEventPublisher.user{Suspended,Deleted}(...)` (chat). Coexisten sin conflicto.
+7. **Alineación OK:** el chat es resource server ES256/JWKS (sus docs ya se habían alineado), consistente con la Fase 4.
 
-### Blocking pending items
+**Decisiones aplicadas:** (1) WS → `permitAll` en el gateway (aprobado); (2) JWKS **NO** se expone en el gateway (P3.3 se mantiene) → el chat lo lee del monolito. Falta: build + tests del merge completo y commit.
 
-- [ ] **P7.1. Date and window of the cut:** outside the marketplace's high-traffic hours and days.
-  Decision:
-- [ ] **P7.2. Communication to users:** prior notice that they will have to log in again.
-  Decision:
-- [ ] **P7.3. Written rollback plan tested in staging:** how to go back to HS256 and to the previous versions, with a target rollback time.
-  Decision:
-- [ ] **P7.4. Go/no-go and rollback criteria:** for example, 401 or 5xx error rate above a threshold for N minutes.
-  Decision:
-- [ ] **P7.5. Production keys generated and loaded** according to P1.1, and verified.
-  Decision:
+## Fase 5: Identidad de máquina (servicio a servicio)
 
-### Tasks: deployment order
+**Objetivo:** que las llamadas entre servicios sin un usuario detrás (el monolito llamando a notif, jobs, procesos internos) se autentiquen con tokens de servicio, sin endpoints internos abiertos.
 
-- [ ] T7.1. Deploy the **frontend** with refresh support (tolerant to the absence of the refresh token).
-- [ ] T7.2. Deploy the **monolith** (ES256 issuer, JWKS, refresh, `min_iat`, resource server). Verify that `/.well-known/jwks.json` responds.
-- [ ] T7.3. Deploy **notif** (resource server).
-- [ ] T7.4. Deploy the **gateway**.
-- [ ] T7.5. Smoke tests in production: login, refresh, one route per role, one service-to-service call.
-- [ ] T7.6. Monitor during the window according to P7.4.
-- [ ] T7.7. Remove `JWT_SECRET` from all environments after the stabilization period.
+**Prerrequisitos:** Fases 1 y 4 completas.
 
-### Acceptance criteria
+### Pendientes bloqueantes
 
-- [ ] The smoke tests pass.
-- [ ] The metrics are within the P7.4 thresholds during the window.
-- [ ] `JWT_SECRET` no longer exists in any environment.
+- [ ] **P5.1. Inventario de llamadas servicio a servicio actuales:** quién llama a quién, con qué endpoint y cómo se autentica hoy.
+  Decisión: _(nota)_ hoy la superficie síncrona es **pequeña**: el monolito→notif ya es **asíncrono** (outbox transaccional → RabbitMQ, no llamada REST). La mayoría del tráfico interno es gateway→servicios. **Pero** esta superficie **crecerá** con la separación de auth (el gateway/servicios consultando a identidad, `client_credentials`, el chat, etc.), así que la Fase 5 se mantiene como inversión a futuro aunque hoy toque poco.
+- [ ] **P5.2. Formato del token de servicio.** Propuesta: mismo emisor y misma clave, `sub = "service:<nombre>"`, claim `scope` (por ejemplo `notifications:send`), sin `roles` de usuario y con vida corta.
+  Decisión:
+- [ ] **P5.3. Autenticación del cliente ante identidad:** `client_secret` (más simple) o `private_key_jwt` (más seguro). Dónde se guardan los secretos (igual que P1.1).
+  Decisión:
+- [ ] **P5.4. Llamadas internas:** ¿pasan por el gateway o van directas por la red interna? Si van directas, el servicio receptor valida el token (ya lo hace con la Fase 4).
+  Decisión:
+- [ ] **P5.5. Mensajería asíncrona** (si existe o se introduce en la Fase 8): el productor incluye `userId` en el mensaje y el broker se protege con sus propias credenciales. No se reenvían JWT en los mensajes.
+  Decisión:
+- [x] **P5.6. mTLS interno gateway↔servicios (decisión #14, a preservar).** Como el rol-por-ruta vive solo en el gateway y los servicios ya no verifican roles, el aislamiento de red es un invariante duro (P3.8). mTLS interno es el control compensatorio: autentica mutuamente gateway y servicios y cifra el tráfico interno, de modo que un atacante en la red interna no pueda saltarse el gateway.
+  **Decisión (2026-11-22): el mTLS se APLAZA hasta la adopción de un _service mesh_ planeado** (p. ej. Istio/Linkerd/Consul: una malla de sidecars que cambia cómo se comunican los servicios y provee mTLS mutuo + rotación de certificados **de forma transparente**, sin tocar el código de cada servicio). Hasta entonces, el control compensatorio vigente es el **aislamiento de red** (P3.8: solo el gateway expuesto; monolito/notif/chat/identity en red interna). No se implementa mTLS "a mano" (CA + certs nativos de Spring) para no construir algo que el mesh reemplazará. *No bloquea las Fases 1–4.*
+  Decisión:
 
-### Implementation notes
-_(complete during implementation)_
+### Tareas
 
----
+- [ ] T5.1. Endpoint `POST /oauth/token` con `grant_type=client_credentials` en el módulo de identidad (registro de clientes en base de datos o configuración, con el secreto hasheado).
+- [ ] T5.2. En los servicios llamadores: cliente HTTP que obtiene y cachea el token de servicio, y lo renueva antes de que expire (Spring `OAuth2AuthorizedClientManager` con `client_credentials`).
+- [ ] T5.3. En los receptores: reglas que exigen el scope correspondiente en los endpoints internos (`hasAuthority("SCOPE_notifications:send")`).
+- [ ] T5.4. Asegurar que un token de **usuario** no puede llamar a endpoints de servicio, y viceversa.
 
-## Phase 8: Identity service extraction
+### Criterios de aceptación
 
-**Objective:** move the complete `users` module (accounts, credentials, roles, bans, issuance, refresh, JWKS, `client_credentials`, password reset and user management for administrators) to an independent identity service with its own database.
+- [ ] Cada llamada de P5.1 funciona con un token de servicio.
+- [ ] Test: un endpoint interno sin token, o con token de usuario, responde 401/403.
+- [ ] No queda ningún endpoint "interno" sin autenticación.
 
-**Prerequisites:** Phase 7 stable in production. **Separate release.**
-
-### Blocking pending items
-
-- [ ] **P8.1. Domain effects of the ban.** What happens to the active listings, in-progress orders and pending payments of a banned seller? And of a buyer?
-  Decision:
-- [ ] **P8.2. Orchestration of `acquireRole`.** If becoming `SELLER` requires marketplace onboarding (store data, verification, terms), who orchestrates it? Proposal: the monolith validates the onboarding and then calls identity to grant the role (with a service token). Define the compensation if it fails halfway.
-  Decision:
-- [ ] **P8.3. Messaging broker** for events (Kafka, RabbitMQ or another) and delivery guarantees.
-  Decision:
-- [ ] **P8.4. Event schemas** of contract 4.5: fields, versioning and compatibility policy.
-  Decision:
-- [ ] **P8.5. Content of the users read replica** in the monolith (for example, `userId`, display name, status, roles). The minimum necessary.
-  Decision:
-- [ ] **P8.6. Data migration strategy:** how users, credentials, roles and refresh tokens are moved to the new database, and how the cut is made (window, prior synchronization, verification).
-  Decision:
-- [ ] **P8.7. Account deletion policy (Law 1581 of 2012, Habeas Data):** what is deleted, what is anonymized and what is kept (for example, orders due to accounting obligations)? How is it propagated to the replicas?
-  Decision:
-- [ ] **P8.8. Keep the own issuer or migrate to Keycloak?** If Keycloak is chosen, this phase is redesigned.
-  Decision:
-
-### Tasks
-
-**Identity service**
-- [ ] T8.1. Create the service by moving the hexagonal layers of the `users` module (application, ports and adapters) with minimal changes.
-- [ ] T8.2. Identity's own database and migration according to P8.6.
-- [ ] T8.3. Move `JwtService` (issuer), JWKS, refresh, `min_iat` (writer), `client_credentials`, `PasswordResetTokenService` and user management for administrators.
-- [ ] T8.4. **Keep the same `iss`** (logical URL of P1.3) and the same signing key, or rotate it with the procedure of P1.2.
-- [ ] T8.5. **Outbox** pattern to publish the events of 4.5 reliably.
-- [ ] T8.6. Sending emails (password reset, welcome): identity publishes an event and notif sends it.
-
-**Monolith**
-- [ ] T8.7. Remove the FKs to the users table. `user_id`, `seller_id` and `buyer_id` become logical references.
-- [ ] T8.8. Read replica according to P8.5, fed by events, with idempotent consumers.
-- [ ] T8.9. Domain reactions according to P8.1 (for example, on `UserBanned`, unpublish products).
-- [ ] T8.10. `acquireRole` flow according to P8.2.
-- [ ] T8.11. Remove the `users` module from the monolith.
-
-**Gateway and infrastructure**
-- [ ] T8.12. Route `/auth/**`, `/oauth/token` and `/.well-known/jwks.json` to the new service.
-- [ ] T8.13. Update `jwk-set-uri` in the gateway and the services if the internal URL changes.
-- [ ] T8.14. Update the `client_credentials` clients so they point to the new service.
-
-### Acceptance criteria
-
-- [ ] The E2E tests of Phase 6 pass against the new service.
-- [ ] The monolith has no access to the identity database or code of the `users` module.
-- [ ] The events are delivered even if the broker fails temporarily (outbox test).
-- [ ] The monolith's read replica is consistent after a full reprocessing of events.
-- [ ] The account deletion flow complies with P8.7.
-
-### Implementation notes
-_(complete during implementation)_
+### Notas de implementación
+_(completar durante la implementación)_
 
 ---
 
-## 14. Consolidated pending register
+## Fase 6: Observabilidad, frontend y pruebas end-to-end
 
-| ID | Phase | Pending | Type | Status |
+**Objetivo:** tener todo lo necesario para operar y verificar el sistema antes del corte.
+
+**Prerrequisitos:** Fases 1 a 5 completas en staging.
+
+### Pendientes bloqueantes
+
+- [x] **P6.1. Dónde se guarda la auditoría de seguridad.**
+  Decisión (2026-11-09): **tabla propia `security_audit`** en el monolito **+ logs estructurados JSON** con `correlationId` (recogibles luego por un colector). Ligero y suficiente pre-prod; SIEM y política de retención formal se definen en prod.
+- [x] **P6.2. Herramienta de métricas y alertas** y umbrales.
+  Decisión (2026-11-09): **Micrometer → Prometheus** (actuator `/prometheus`) + **Grafana**. Umbrales: tasa de 401/403 por código, fallos de Redis (breaker `redis-coord` abierto), errores al obtener el JWKS, reusos de refresh, latencia del chequeo `min_iat`. (El gateway ya emite `gateway.min_iat.check` y `gateway.ratelimit.decision`.)
+- [x] **P6.3. Responsable del cambio en el frontend.**
+  Decisión (2026-11-09): el propio equipo (quien lleva esta migración). El slice de frontend se aborda **primero** en la Fase 6.
+
+### Tareas
+
+**Auditoría y observabilidad**
+- [x] T6.1. Eventos de auditoría con userId, IP, user agent, fecha y resultado. **(6-obs-B)** Tabla `security_audit` (`ddl-auto`) + `SecurityAuditService` (mejor esfuerzo, no rompe el negocio) + adaptador `REQUIRES_NEW` (el evento se persiste aunque la operación de negocio lance). IP/UA/correlationId del contexto de la petición (`AuditContextFilter`). **Cableado** en: `LOGIN_SUCCESS`/`LOGIN_FAILURE`, `REFRESH`, **`REFRESH_REUSE_DETECTED`**, `LOGOUT`, `LOGOUT_ALL`, `BAN`, `ROLE_REVOKE`, `PASSWORD_CHANGE`, `PASSWORD_RESET`, `ACCOUNT_DELETE`. No se registran tokens ni contraseñas (regla #5). (`jti` en el evento: pendiente menor.)
+- [x] T6.2. Métricas: tasa de 401/403 por código, latencia del chequeo `min_iat`, errores de Redis, errores al obtener el JWKS, refresh por minuto y reusos detectados. **(6-obs-A + 6-obs-C)** Endpoint **Prometheus** en los 3 servicios Java, puerto de gestión separado 9090 NO publicado. **401/403/429 por código** vía `gateway.auth.error{status,code}`. **Errores de Redis** vía `gateway.min_iat.check{result=error|breaker-open}` + `gateway.ratelimit.decision`. **(6-obs-C)** **latencia `min_iat`** = `gateway.min_iat.latency` (Timer en `MinIatReactiveJwtDecoder`); **errores de JWKS/decodificación** = `gateway.jwt.decode{result=error}` (fallo del decoder delegado); **refresh/minuto y reusos** = `security.audit.event{type=REFRESH|REFRESH_REUSE_DETECTED}` (del adaptador de auditoría, 6-obs-B).
+- [x] T6.3. Alertas según P6.2. **(6-obs-C)** `documents/microservicios/observability/prometheus-alerts.yml`: reuso de refresh (crítico), pico de login fallido, `min_iat` en fail-open, breaker de redis-coord abierto, pico de errores de decodificación/JWKS, latencia `min_iat` alta, muro de 401. Se **autoran** ahora; el **servidor que las ejecuta/visualiza (Prometheus + Grafana) se monta en la Fase 6 (T6.23)** — decisión 2026-11-22, antes aplazado a Fase 7.
+- [x] T6.4. Correlation ID (`X-Request-Id`) en los logs. **(6-obs-C)** Servicios servlet: MDC `requestId` vía `AuditContextFilter` (monolito) y `CorrelationIdMdcFilter` (notif) + `logging.pattern.level: "%5p [%X{requestId:-}]"`. *(Gateway reactivo: el puente contexto-reactor→MDC queda como refinamiento menor; el id ya viaja en la cabecera `X-Request-Id` que propaga `CorrelationIdWebFilter`, así que la correlación de punta a punta funciona desde el monolito/notif.)*
+
+- [x] T6.23. **Montar el servidor Prometheus + Grafana en `docker-compose`** — **HECHO (2026-11-25).** Servicios `prometheus` (`prom/prometheus:v2.54.1`) y `grafana` (`grafana:11.2.0`) en el compose raíz. Nuevos configs en `observability/`: `prometheus.yml` (scrape de monolito/gateway/notif por `:9090/actuator/prometheus` + `rule_files` → `prometheus-alerts.yml`) y `grafana-datasource.yml` (autoconfig del datasource Prometheus). UIs: **Prometheus `:9091`**, **Grafana `:3000`** (admin/admin por defecto, override `GRAFANA_USER/PASSWORD`). **Verificado:** monolito **UP**, **7 reglas** del grupo `serviya-auth-edge` cargadas, Grafana healthy con datasource. *Nota:* gateway/notif aparecen UP al correr sus **imágenes actuales** (la imagen vieja del gateway precede a la config del puerto 9090 → rebuild; notif debe estar levantado). El chat entra como target cuando tenga endpoint de métricas (ESTADO M41(a)). Ver ESTADO §6.5.d / **M41(b)**.
+  **Ampliación (2026-11-25):** (1) **Dashboards de Grafana provisionados** (`grafana-dashboards.yml` + `dashboards/`): **"Auth & Edge (Fase 6)"** (errores de auth por código, `min_iat` chequeos+latencia, decodificación JWT, rate limiting, eventos de auditoría) y **"Visión general de la plataforma"** (disponibilidad/throughput/errores 5xx/latencia p95/heap/CPU/hilos por `service`, válido para cualquier componente al levantarse). (2) **Fix de scrape:** el gateway y notif securizaban `/actuator` (401/deny) → se permitió `/actuator/**` (puerto de gestión interno 9090, no publicado) en ambos `SecurityConfig`. (3) **Verificado en vivo:** gateway + monolito **UP** con datos en ambos dashboards; notif entra al correr su imagen actual (su imagen vieja precede al 9090 + al permit → rebuild). (4) *Gotcha:* Grafana fija la contraseña admin del env **solo en el primer init**; si el volumen `grafana_data` trae otra, resetear con `grafana cli admin reset-admin-password <pass>` o recrear el volumen (una contraseña corta se cambia por CLI aunque la UI la rechace).
+  **Dashboard de chat (2026-11-25):** `dashboards/serviya-chat.json` ("ServiYa — Chat (tiempo real)") con métricas de **dominio** del chat (`chat_ws_connected_users` gauge = usuarios WS conectados; `chat_outbox_events_published_total{routing_key}` = eventos al bus, `routing_key="chat.message.sent"` = mensajes enviados) + genéricas filtradas a `service="chat-service"` (UP, throughput/p95/5xx HTTP, heap, hilos). Se habilitó el scrape del chat en `prometheus.yml` (ya exponía `/actuator/prometheus` en 9090, M41(a)) y se permitió `/actuator/**` en su `SecurityConfig` (mismo fix que gateway/notif). **Provisión verificada en Grafana** (los 3 dashboards listados). El target `chat-service` aparece en Prometheus; muestra datos cuando el **stack de chat está levantado** (requiere `CHAT_DB_ROOT_PASSWORD`/`CHAT_DB_PASSWORD` en `.env`, aún sin definir en este entorno). **Pendiente menor:** dashboards de dominio/negocio del monolito.
+
+**Frontend** — **(slice 6-frontend hecho 2026-11-09; `api.js` + sidebars; lint/build en verde)**
+- [x] T6.5. Interceptor HTTP: ante un 401, refrescar **una sola vez** y reintentar. Si el refresh falla, ir al login. **(`doRequest` con `isRetry`: 401 autenticado → `tryRefresh()` → reintento; si falla → `clearToken`+`/login`.)**
+- [x] T6.6. **Refresh único compartido:** si varias peticiones reciben 401 a la vez, todas esperan la misma promesa de refresh. **(`refreshPromise` a nivel de módulo, single-flight.)**
+- [x] T6.7. Distinguir 401 (refrescar) de 403 (mostrar "sin permiso"). **(El 403 cae al error genérico con `code=FORBIDDEN`; no refresca ni desloguea.)**
+- [x] T6.8. Manejo del refresh según P2.1 (cookie automática). **(`credentials:'include'` en `fetch`: recibe la cookie en login/register y la envía en `/auth/refresh` y `/auth/logout`.) Además: `authApi.logout()` (revoca la familia + limpia cookie) cableado en las dos sidebars.**
+
+- [x] T6.24. **Timeout de peticiones en el frontend (`AbortController`)** — **HECHO (2026-11-25).** Helper `fetchWithTimeout` en `api.js` (AbortController + `REQUEST_TIMEOUT_MS = 15s`) usado en los **3** `fetch`: `doRequest` (todas las peticiones), `tryRefresh` (`/auth/refresh`) y `logout`. Al abortar se lanza un error de red tratable (`status: 0`, `timeout: true`); `tryRefresh` lo convierte en "refresh fallido" (no cuelga), y el resto cae al manejo de error normal. Elimina el spinner perpetuo ante un backend colgado. Cierra el pendiente de **Fase 6 (frontend)**.
+
+**Pruebas end-to-end (en staging)**
+- [ ] T6.9. Login → navegación → expiración del access → refresh transparente.
+- [ ] T6.10. Banear un usuario con sesión activa → su siguiente petición devuelve 401 y el refresh falla.
+- [ ] T6.11. Quitar un rol → 401 inmediato y, tras el refresh, el rol ya no está.
+- [ ] T6.12. acquireRole → acceso inmediato al nuevo rol.
+- [ ] T6.13. Reuso de refresh → sesión revocada y alerta disparada.
+- [ ] T6.14. Rotación de clave completa (P1.2) sin errores para los usuarios.
+- [ ] T6.15. Redis caído → comportamiento según P3.1.
+- [ ] T6.16. Llamadas servicio a servicio de P5.1.
+- [ ] T6.17. Prueba de carga básica del gateway con el chequeo de `min_iat` activo.
+
+**Contract tests (M24 — red de seguridad de la migración)**
+
+> ESTADO §6.1/M24(e) pide contract tests entre el gateway y cada servicio y sobre los esquemas de evento. Esta migración crea justo esa costura (el gateway valida y enruta; los servicios asumen un contrato de token y de headers), así que el contrato se fija como **artefacto versionado**, no solo como tests ad-hoc.
+
+- [x] T6.18. Elegir herramienta y dejarla en el `pom`/CI. **Decisión (2026-11-22): Spring Cloud Contract.** Se verificó que el **chat es Java/Spring** (no Python, como asumía la nota previa) → **todo el stack es Java**, así que no hace falta Pact; Spring Cloud Contract es nativo de Spring y mejor integrado (Pact solo se justificaría si en el futuro aparece un servicio no-Java). Se aplica a **todos** los servicios: monolito, gateway, notif y chat. **Decisión del emisor (2026-11-22):** el emisor del JWKS **se queda en el monolito** por ahora; estos contratos apuntan al monolito y se repuntarán cuando Fase 8A Slice 1 mueva el emisor a `identity-service`.
+  **Setup hecho (2026-11-22, rama `api-gateway`):** SCC 4.3.0 cableado en `backend/serviya/pom.xml` (`spring-cloud-contract-maven-plugin` + `spring-cloud-starter-contract-verifier`, testMode MOCKMVC, `baseClassForTests = ContractVerifierBase`). Clase base `test/.../contract/ContractVerifierBase` (standalone MockMvc del `JwksController` con claves de prueba) y **primer contrato** `test/resources/contracts/jwks/shouldPublishEs256Jwks.groovy` (JWKS ES256 — avanza T6.20). SCC **genera** el test (`JwksTest`) con las aserciones correctas.
+  - ✅ **Verificado (2026-11-22):** `mvn clean test` genera+compila+ejecuta el contrato → `com.parosurvivors.serviya.contract.JwksTest` **pasa (1 test verde)**; suite completa **494 tests, 0 errores, BUILD SUCCESS**.
+  - ⚠️ **Gotcha resuelto:** importar el BOM `spring-cloud-dependencies` completo sobreescribe las versiones transitivas de resilience4j (el monolito fija 2.3.0) → `NoClassDefFoundError RxJava3FallbackDecorator` al cargar el contexto. **Fix:** importar SOLO `spring-cloud-contract-dependencies`.
+  - Nota: en un `mvn test` *incremental* SCC no recompila el test generado si lo ve "up-to-date"; CI usa `clean`, así que no afecta. **Avance (2026-11-22):** contratos productor SCC (`JwksTest` T6.20, `AuthTest` T6.19); **rechazo de token** en los 4 resource servers (T6.19); **error 4.4** en monolito+gateway (T6.21); consumer-side del JWKS cubierto por T6.19 (T6.20). **T6.22** (gate en CI) hecho (`.github/workflows/ci.yml`). **M42** error del chat: reconciliado (RFC 9457 aceptado como equivalente, §4.4). **Siguiente/opcional:** stub-runner formal de T6.20, deuda **M44** (converger a RFC 9457), y los pendientes de observabilidad del chat (**M41**).
+  > ⚠️ Observabilidad desigual entre servicios (ESTADO §6.5.d, **M41/M42**): el chat **no tiene métricas** (`micrometer-registry-prometheus` ausente) y su error diverge del contrato 4.4 (namespace `CHAT_*`). Los contract tests (T6.19–21) deben servir también de **checklist transversal** para cerrar estos huecos.
+- [x] T6.19. **Contrato del token y de los headers del borde** como artefacto compartido: claims obligatorios del access token (contrato 4.1), `typ: at+jwt`, `alg: ES256`, y los headers que el gateway garantiza/inyecta (`Authorization` intacto, `X-Correlation-Id`). Un test por servicio verifica que rechaza un token que viole el contrato (alg != ES256, `aud` incorrecto, firma inválida) y acepta uno válido. **CERRADO (2026-11-25):** contrato productor `AuthTest` + rechazo de token real (sign→verify) en los 4 resource servers; verificado local con `mvn install` del monolito (BUILD SUCCESS) y en el gate de CI (`mvn test` por módulo).
+  **Parte hecha y verificada (2026-11-22):** contrato del borde del **login** `contracts/auth/shouldIssueJwtAndRefreshCookieOnLogin.groovy` → `AuthTest` **verde**: `POST /api/v1/auth/login` devuelve `token` (JWT, 3 segmentos) + `tokenType: Bearer` en el cuerpo y fija el refresh en **cookie HttpOnly** (`serviya_refresh; Path=/api/v1/auth; SameSite=Strict`), nunca en el cuerpo. Es la forma que consume `api.js`.
+  **Rechazo de token por servicio — HECHO EN LOS 4 RESOURCE SERVERS (2026-11-22):** acepta un ES256 válido y rechaza HS256 (alg≠ES256), `aud`/`iss` incorrectos, expirado y firma inválida. Es el checklist transversal de ESTADO M42, cumplido:
+    - **monolito:** `config/JwtDecoderTokenContractTest` (6 casos) contra el `jwtDecoder()` real de `SecurityConfig` (clave pública local); tokens forjados con jjwt.
+    - **notif:** `infrastructure/security/JwtDecoderTokenContractTest` (6 casos) contra el `jwtDecoder()` real vía `MockWebServer` que publica el JWKS; mintado con Nimbus (`TestJwks`). Añadido `mockwebserver` de test.
+    - **chat:** `shared/infrastructure/security/JwtDecoderRejectionTest` (6 casos) contra el `JwtDecoderConfig.jwtDecoder()` real vía `MockWebServer`; complementa `JwtTokenValidationTest` (validador iss/aud/exp) con el nivel decoder (alg + firma). Añadido `mockwebserver` de test.
+    - **gateway:** **ya cubierto** en `ApiGatewayRoutingTest` (e2e): sin token→401 `TOKEN_MISSING`, HS256→401, expirado→401 `TOKEN_EXPIRED`, `aud` incorrecto→401 `TOKEN_INVALID`, `iss` incorrecto→401, válido→enruta.
+- [x] T6.20. **Contrato del JWKS**: el emisor publica un JWKS con el shape esperado (ES256, `kid`, sin parámetro privado `d`); los verificadores (gateway, monolito, notif, chat) tienen un test que consume ese contrato. **CERRADO (2026-11-25):** productor `JwksTest`/`JwksControllerTest` + **stub-runner formal** (ver sub-nota).
+  **Lado PRODUCTOR hecho y verificado (2026-11-22):** `contracts/jwks/shouldPublishEs256Jwks.groovy` → `JwksTest` **verde** (ES256, kty=EC, crv=P-256, alg, use=sig, kid, x, y). El "sin `d`" lo cubre `JwksControllerTest` (unitario).
+  **Lado CONSUMIDOR — cubierto en sustancia por T6.19 (2026-11-22):** los tests de rechazo de token de notif, chat y gateway **ya consumen un JWKS de esta forma** (lo sirve un `MockWebServer`) y validan tokens reales (sign→verify completo) — cobertura **más fuerte** que un stub-runner. **Stub-runner formal de SCC — HECHO (2026-11-25):** `backend/api-gateway/.../contract/JwksStubRunnerContractTest` corre el **stub jar del productor** (`com.parosurvivors:serviya:0.0.1-SNAPSHOT:stubs`, vía `StubRunnerExtension` en modo LOCAL) y verifica que el gateway consume `/.well-known/jwks.json` con la forma del contrato (kty=EC, P-256, ES256, use=sig, kid/x/y, **sin `d`**, Cache-Control max-age=300). Así un cambio de forma en el productor rompe el build del consumidor (acople productor↔consumidor). El JWKS-stub lleva material de clave *placeholder* (x/y canónicos), así que el valor es el acople de **forma/build**, complementario al rechazo de token **real** (sign→verify) de T6.19. **CI:** el test está `@Tag("stubrunner")` y el build normal lo **excluye** (`excludedGroups=stubrunner` en el pom del gateway) porque necesita el stub en `.m2`; el job dedicado `contract-stub-runner` (`.github/workflows/ci.yml`) instala el stub del monolito y lo corre con `-Dgroups=stubrunner`. Verificado local: build normal → `Tests run: 0` (excluido); job dedicado → `Tests run: 1` OK.
+- [x] T6.21. **Contrato de error 4.4**: gateway y servicios responden el mismo JSON de error y los mismos códigos (`TOKEN_EXPIRED`, `TOKEN_REVOKED`, `FORBIDDEN`, `RATE_LIMITED`, …) para cada caso. **CERRADO (2026-11-25):** `ErrorResponseContractTest` (monolito) + equivalente en gateway; verificado en el `mvn install` del monolito (2 tests OK) y en el gate de CI.
+  **Hecho (2026-11-22):** **monolito** — `shared/exception/handlers/ErrorResponseContractTest` (2 casos): toda excepción → cuerpo 4.4 `{status, error, code, message, correlationId}` con el `code` del catálogo (403→`FORBIDDEN`, 401→`UNAUTHORIZED`) y el `correlationId` propagado por `X-Request-Id` (vía `GlobalExceptionHandler`). **gateway** — ya cubierto en `ApiGatewayRoutingTest` (`TOKEN_MISSING/EXPIRED/INVALID`, `FORBIDDEN`, `RATE_LIMITED`). **notif** — usa el mismo `ErrorResponse` (Fase 4). **chat** — usa **RFC 9457** (Problem Details), **aceptado** como variante equivalente del contrato 4.4 (decisión 2026-11-22; ver §4.4: el invariante es `code` estable + mensaje + correlation-id, y `api.js` ya maneja ambas formas). Pendiente blando (M42): alinear con el equipo de chat los *valores* de `code` transversales (`RATE_LIMITED`, `FORBIDDEN`).
+- [x] T6.22. Integrar los contract tests en CI como gate. **Hecho (2026-11-22):** `.github/workflows/ci.yml` (GitHub Actions) corre `mvn test` por cada módulo backend (serviya, api-gateway, notifications-service, chat-service, identity-service) en cada push/PR a `main`/`api-gateway`, más `lint`+`build` del frontend. Los contract tests SCC (`JwksTest`/`AuthTest`) y el rechazo de token por servicio corren dentro de `mvn test` → **romper un contrato falla el build**. *El gate productor↔consumidor completo (un cambio del productor rompe al consumidor) depende del stub-runner de T6.20, diferido; hoy el gate protege los contratos del productor.* Nota: el workflow se valida al ejecutarse en GitHub (no es ejecutable localmente).
+
+### Criterios de aceptación
+
+- [ ] Todos los escenarios T6.9 a T6.17 pasan en staging.
+- [ ] Los dashboards y alertas están activos en staging.
+- [x] Los contract tests (T6.18–T6.22) pasan y están integrados en CI como gate; romper el contrato del token, del JWKS o del error falla el build. **(2026-11-25)** incluye el stub-runner productor↔consumidor (job `contract-stub-runner`).
+
+### Notas de implementación
+
+- **Prerrequisito matizado (2026-11-09):** aunque el plan pide "Fases 1–5", **la mayor parte de la Fase 6 NO depende de la Fase 5** (identidad de máquina). Frontend (T6.5–T6.8), observabilidad (T6.1–T6.4) y contract tests (T6.18–T6.22) dependen solo de Fases 1–4 (hechas). Solo el e2e en staging (T6.9–T6.17, en especial T6.16 servicio-a-servicio) necesita Fase 5 + un entorno de staging desplegado. **Orden acordado:** (1) frontend → (2) observabilidad → (3) contract tests → (4) e2e cuando haya staging.
+- **El chat entra en la Fase 6:** ya es parte del sistema, así que los contract tests (T6.19–T6.21: token/JWKS/error) y el e2e incluyen su auth (REST Bearer + `min_iat`; handshake WS por ticket). Su validación JWT ya está completa (`JwtDecoderConfig`: ES256+`typ`+`iss`+`aud`+timestamps, verificado).
+
+**Slice 6-frontend (arranque, acordado — depende solo de Fases 1–4):**
+Estado actual (`frontend/serviya/src/shared/api.js`): token en `localStorage`; en **401** hace `clearToken()`+redirect a `/login`; **no** hay refresh y **no** usa `credentials:'include'` (la cookie HttpOnly de refresh ni se envía ni se recibe). Ya lee `code` de los errores (para el chat) → compatible con el `code` 4.4 que ahora mandan monolito y notif.
+- **T6.8 (cookie):** `fetch` con `credentials:'include'` en login/register (para **recibir** el Set-Cookie del refresh) y en `/auth/refresh` y `/auth/logout` (para **enviarla**). La cookie es `SameSite=Strict; Path=/api/v1/auth`; en dev `localhost:5173→:8080` es same-site, así que viaja.
+- **T6.5 (interceptor):** ante un **401** en petición autenticada, en vez de desloguear: llamar **una vez** a `POST /api/v1/auth/refresh`; si devuelve un access nuevo → `saveToken` + **reintentar** la petición original; si el refresh falla → `clearToken` + ir a `/login`.
+- **T6.6 (refresh único compartido):** una `refreshPromise` a nivel de módulo; si hay un refresh en vuelo, los 401 concurrentes esperan la MISMA promesa (evita tormenta de refresh y rotaciones en carrera).
+- **T6.7 (401 vs 403):** el **403** NO refresca ni desloguea (ya es el comportamiento: cae a error normal con `code=FORBIDDEN`); mostrar "sin permiso". Solo el **401** dispara el refresh.
+- **logout:** `POST /api/v1/auth/logout` (envía la cookie; el backend revoca la familia y limpia la cookie) + `clearToken()` local. Opcional: `logout-all` → `POST /api/v1/users/.../logout-all`? (en realidad `/api/v1/auth/logout-all`, autenticado).
+- **Verificación:** manual en el navegador (login → esperar expiración del access 15m o forzar un 401 → ver el refresh transparente; banear al usuario → el siguiente refresh falla → login).
+
+**Observabilidad en sub-slices (acordado 2026-11-09, enfoque ligero P6.1/P6.2):**
+- **6-obs-A hecho 2026-11-09** (gateway 47 · notif 30 tests): endpoint Prometheus en los 3 servicios Java (puerto de gestión 9090 no publicado) + contador `gateway.auth.error{status,code}` (tasa 401/403/429). Dep `micrometer-registry-prometheus` en notif y gateway (el monolito ya la tenía).
+- **6-obs-B hecho 2026-11-09** (monolito **491 tests**, ArchUnit en verde): tabla `security_audit` + `SecurityAuditService` + adaptador (`REQUIRES_NEW`) con la métrica `security.audit.event{type,result}` (de aquí salen "refresh/minuto" = eventos `REFRESH` y "reusos detectados" = `REFRESH_REUSE_DETECTED`, cerrando esa parte de T6.2). Cableado en los 11 eventos de auth. Contexto IP/UA/correlationId vía `AuditContextFilter`. Todo en `shared/audit` (como `shared/ratelimit`). Tests: `SecurityAuditServiceTest` + verify del reuso en `RefreshTokenServiceTest`; 4 tests `@InjectMocks` ganaron el mock.
+  - **✅ Bug de rollback ARREGLADO 2026-11-09:** `RefreshTokenService.refresh` lleva ahora `@Transactional(noRollbackFor = UnauthorizedException.class)`. Antes, los caminos que **revocan la familia y luego lanzan** (reuso detectado, cuenta baneada/eliminada) revertían la revocación al propagarse la `UnauthorizedException` → la familia robada no quedaba revocada. Con `noRollbackFor` la revocación se **confirma**; los throws que no tocan BD (token ausente/inválido/caducado) confirman una tx vacía. *(Pendiente menor: un test de integración transaccional lo reforzaría; la correctness la da la semántica de la anotación.)*
+- **6-obs-C hecho 2026-11-09** (gateway **49 tests**, notif **30**, monolito compila): métrica de **latencia `min_iat`** (`gateway.min_iat.latency`) + contador de **errores de decodificación/JWKS** (`gateway.jwt.decode{result=error}`) en el gateway; **reglas de alerta Prometheus** (T6.3, `observability/prometheus-alerts.yml`); **correlation-id en los logs** de los servicios servlet (T6.4, MDC `requestId` + patrón). Cierra T6.2/T6.3/T6.4. Pendiente menor: puente reactor→MDC en el gateway. Grafana/dashboards y despliegue del stack de observabilidad van con staging (Fase 7).
+- **Fase 6 observabilidad COMPLETA** (6-obs-A/B/C). Falta de Fase 6 solo el e2e en staging (va con Fase 7).
+
+---
+
+## Fase 7: Corte big-bang
+
+**Objetivo:** pasar producción al nuevo esquema en un solo despliegue coordinado. **No incluye la extracción de identidad (Fase 8).**
+
+**Prerrequisitos:** Fases 1 a 6 completas y verificadas en staging.
+
+### Pendientes bloqueantes
+
+- [ ] **P7.1. Fecha y ventana del corte:** fuera de horas y días de alto tráfico del marketplace.
+  Decisión:
+- [ ] **P7.2. Comunicación a usuarios:** aviso previo de que tendrán que volver a iniciar sesión.
+  Decisión:
+- [ ] **P7.3. Plan de reversión escrito y probado en staging:** cómo volver a HS256 y a las versiones anteriores, con un tiempo objetivo de reversión.
+  Decisión:
+- [ ] **P7.4. Criterios de go/no-go y de reversión:** por ejemplo, tasa de 401 o de errores 5xx por encima de un umbral durante N minutos.
+  Decisión:
+- [ ] **P7.5. Claves de producción generadas y cargadas** según P1.1, y verificadas.
+  Decisión:
+
+### Tareas: orden de despliegue
+
+- [ ] T7.1. Desplegar el **frontend** con soporte de refresh (tolerante a la ausencia del refresh token).
+- [ ] T7.2. Desplegar el **monolito** (emisor ES256, JWKS, refresh, `min_iat`, resource server). Verificar que `/.well-known/jwks.json` responde.
+- [ ] T7.3. Desplegar **notif** (resource server).
+- [ ] T7.4. Desplegar el **gateway**.
+- [ ] T7.5. Pruebas de humo en producción: login, refresh, una ruta por rol, una llamada servicio a servicio.
+- [ ] T7.6. Monitorear durante la ventana según P7.4.
+- [ ] T7.7. Retirar `JWT_SECRET` de todos los entornos tras el periodo de estabilización.
+
+### Criterios de aceptación
+
+- [ ] Las pruebas de humo pasan.
+- [ ] Las métricas están dentro de los umbrales de P7.4 durante la ventana.
+- [ ] `JWT_SECRET` ya no existe en ningún entorno.
+
+### Notas de implementación
+_(completar durante la implementación)_
+
+---
+
+## Fase 8: Extracción del servicio de identidad
+
+**Objetivo:** mover el módulo `users` completo (cuentas, credenciales, roles, baneos, emisión, refresh, JWKS, `client_credentials`, reset de contraseña y gestión de usuarios para administradores) a un servicio de identidad independiente con su propia base de datos.
+
+**Prerrequisitos:** Fase 7 estable en producción. **Release separado.**
+
+---
+
+### Fase 8A — separación SIN separar BD (primer corte, en curso desde 2026-11-10)
+
+**Decisión del usuario (2026-11-10):** empezar la separación de identidad **antes** de Fase 7 y **sin separar
+la base de datos**. Es un corte incremental que levanta el servicio de identidad como deployable propio
+**compartiendo el MySQL del monolito**, difiriendo toda la separación de datos (FKs, réplica por eventos,
+migración = los bloqueantes P8.1–P8.8) a una **Fase 8B** posterior.
+
+**Habilitador:** el acoplamiento de `users` con el resto del monolito ya está **detrás de una fachada limpia**
+`users.api` (`UserQueryApi`, `UserCommandApi`, `UserContactApi` + DTOs); el javadoc ya la llama "de identity".
+Solo dos usos la saltan: `config/SecurityConfig` (clases JWT de `users` para verificar → se desacopla) y
+`JwtService` (vive dentro de `users` → se va con identity).
+
+**Estrategia de lecturas (decisión 2026-11-10): B — lecturas por BD compartida, escrituras/auth remotas.**
+El monolito **conserva `UserQueryApi`/`UserContactApi` leyendo las tablas `users`/`roles` compartidas** (sin
+salto de red en reports/stats/admin). Solo **auth + escrituras** se mueven a identity; `UserCommandApi` del
+monolito pasa a **cliente HTTP** → identity. Identity es el **único ESCRITOR** de la identidad; mapea las
+tablas con `ddl-auto: validate` (el esquema lo sigue gobernando `create_database.sql` + el `update` del
+monolito; **sin Flyway**, a diferencia de notif, porque la BD es compartida).
+
+**Slicing:**
+- [x] **Slice 0 — andamiaje** (2026-11-10). `backend/identity-service/` arranca: pom (web, data-jpa, security,
+  oauth2-resource-server, data-redis, actuator+prometheus, resilience4j, jjwt+nimbus, mysql, springdoc,
+  mapstruct/lombok), `IdentityServiceApplication`, `application.yaml` (BD compartida, puerto 8083, management
+  9090 no publicado), `SecurityConfig` placeholder (`permitAll`), Dockerfile. **No mueve código ni toca el
+  sistema corriendo.** Compila (BUILD SUCCESS).
+- [ ] **Slice 1 — emisor + JWKS.** Mover `JwtService` (emisor ES256), `JwtKeys`/`JwtProperties`,
+  `JwksController` (`/.well-known/jwks.json`) a identity. Repuntar `JWT_JWKS_URI` del **gateway** y del **chat**
+  del monolito (`:8079`) a identity. El monolito deja de ser emisor/JWKS (ya es resource server desde 4A).
+- [ ] **Slice 2 — auth.** Mover `AuthController` (`/api/v1/auth/**`), `RefreshTokenService`, el **escritor de
+  `min_iat`** (`RedisTokenRevocationAdapter`), reset de contraseña y los schedulers de limpieza. Añadir la ruta
+  `/api/v1/auth/**` → identity en el gateway. Identity pasa a emisor **+ resource server** (verifica su propio
+  access token con su clave pública) con la matriz de autorización que traía el monolito.
+- [ ] **Slice 3 — admin de usuarios + escrituras.** Mover la gestión admin de usuarios y la impl de
+  `UserCommandApi`; en el monolito, `UserCommandApi` se vuelve **cliente HTTP** → identity (admin/moderation).
+  `UserQueryApi`/`UserContactApi` se quedan leyendo la BD compartida (Estrategia B).
+- [ ] **Slice 4 — monolito resource server puro.** Desacoplar `config/SecurityConfig` de
+  `users.infrastructure.security.*` (copia propia de verificación en el monolito). `compose` + gateway
+  cableados; e2e desde cero.
+
+**Lo que NO hace 8A (queda para 8B = la Fase 8 "clásica" de abajo):** BD propia de identidad, quitar FKs,
+réplica de lectura por eventos, outbox de eventos de identidad, migración de datos y los bloqueantes P8.1–P8.8.
+
+---
+
+### Pendientes bloqueantes
+
+- [ ] **P8.1. Efectos de dominio del baneo.** ¿Qué pasa con las publicaciones activas, los pedidos en curso y los pagos pendientes de un vendedor baneado? ¿Y de un comprador?
+  Decisión:
+- [ ] **P8.2. Orquestación de `acquireRole`.** Si convertirse en `SELLER` requiere onboarding del marketplace (datos de tienda, verificación, términos), ¿quién orquesta? Propuesta: el monolito valida el onboarding y luego llama a identidad para otorgar el rol (con token de servicio). Definir la compensación si falla a mitad de camino.
+  Decisión:
+- [ ] **P8.3. Broker de mensajería** para eventos (Kafka, RabbitMQ u otro) y garantías de entrega.
+  Decisión:
+- [ ] **P8.4. Esquemas de eventos** del contrato 4.5: campos, versionado y política de compatibilidad.
+  Decisión:
+- [ ] **P8.5. Contenido de la réplica de lectura** de usuarios en el monolito (por ejemplo, `userId`, nombre visible, estado, roles). Lo mínimo necesario.
+  Decisión:
+- [ ] **P8.6. Estrategia de migración de datos:** cómo se mueven usuarios, credenciales, roles y refresh tokens a la nueva base de datos, y cómo se hace el corte (ventana, sincronización previa, verificación).
+  Decisión:
+- [ ] **P8.7. Política de eliminación de cuenta (Ley 1581 de 2012, Habeas Data):** ¿qué se borra, qué se anonimiza y qué se conserva (por ejemplo, pedidos por obligaciones contables)? ¿Cómo se propaga a las réplicas?
+  Decisión:
+- [ ] **P8.8. ¿Mantener el emisor propio o migrar a Keycloak?** Si se elige Keycloak, esta fase se rediseña.
+  Decisión:
+
+### Tareas
+
+**Servicio de identidad**
+- [ ] T8.1. Crear el servicio moviendo las capas hexagonales del módulo `users` (aplicación, puertos y adaptadores) con cambios mínimos.
+- [ ] T8.2. Base de datos propia de identidad y migración según P8.6.
+- [ ] T8.3. Mover `JwtService` (emisor), JWKS, refresh, `min_iat` (escritor), `client_credentials`, `PasswordResetTokenService` y la gestión de usuarios para administradores.
+- [ ] T8.4. **Mantener el mismo `iss`** (URL lógica de P1.3) y la misma clave de firma, o rotarla con el procedimiento de P1.2.
+- [ ] T8.5. Patrón **outbox** para publicar los eventos de 4.5 de forma confiable.
+- [ ] T8.6. Envío de emails (reset de contraseña, bienvenida): identidad publica un evento y notif envía.
+
+**Monolito**
+- [ ] T8.7. Eliminar las FK hacia la tabla de usuarios. `user_id`, `seller_id` y `buyer_id` pasan a ser referencias lógicas.
+- [ ] T8.8. Réplica de lectura según P8.5, alimentada por eventos, con consumidores idempotentes.
+- [ ] T8.9. Reacciones de dominio según P8.1 (por ejemplo, ante `UserBanned`, despublicar productos).
+- [ ] T8.10. Flujo de `acquireRole` según P8.2.
+- [ ] T8.11. Eliminar el módulo `users` del monolito.
+
+**Gateway e infraestructura**
+- [ ] T8.12. Enrutar `/auth/**`, `/oauth/token` y `/.well-known/jwks.json` al nuevo servicio.
+- [ ] T8.13. Actualizar `jwk-set-uri` en el gateway y los servicios si cambia la URL interna.
+- [ ] T8.14. Actualizar los clientes de `client_credentials` para que apunten al nuevo servicio.
+
+### Criterios de aceptación
+
+- [ ] Las pruebas E2E de la Fase 6 pasan contra el nuevo servicio.
+- [ ] El monolito no tiene acceso a la base de datos de identidad ni código del módulo `users`.
+- [ ] Los eventos se entregan aunque el broker falle temporalmente (prueba de outbox).
+- [ ] La réplica de lectura del monolito es consistente tras un reprocesamiento completo de eventos.
+- [ ] El flujo de eliminación de cuenta cumple P8.7.
+
+### Notas de implementación
+_(completar durante la implementación)_
+
+---
+
+## 14. Registro consolidado de pendientes
+
+| ID | Fase | Pendiente | Tipo | Estado |
 |---|---|---|---|---|
-| P1.1 | 1 | Private key storage | Technical/operation | **Closed: `.env`+compose** (prod manager = debt) |
-| P1.2 | 1 | Key rotation procedure | Operation | **Closed** (multi-key JWKS; frequency when setting up prod) |
-| P1.3 | 1 | Value of `iss` | Technical | **Closed: `https://auth.serviya.local`** |
-| P1.4 | 1 | Value of `aud` | Technical | **Closed: `marketplace-api`** |
-| P1.5 | 1 | Access token lifetime | Technical | **Closed: 15m** (`JWT_ACCESS_TTL`) |
-| P1.6 | 1 | Use `typ: at+jwt` | Technical | **Closed: Yes** |
-| P1.7 | 1 | JDK version (CVE-2022-21449) | Technical | **Closed:** temurin:21, safe |
-| P1.8 | 1 | Coordination with the chat team (HS256→ES256) | Organization | **Closed** (chat docs updated + notice) |
-| P2.1 | 2 | Refresh storage in the client | Technical/security | Open |
-| P2.2 | 2 | CSRF protection | Security | Open |
-| P2.3 | 2 | Refresh lifetime and absolute expiration | Technical/business | Open |
-| P2.4 | 2 | Grace period on reuse | Technical | Open |
-| P2.5 | 2 | Events that write `min_iat` | Technical/business | Open |
-| P2.6 | 2 | Redis infrastructure | Operation | Open |
-| P2.7 | 2 | Lockout due to failed attempts | Security/business | Open |
-| P3.1 | 3 | Fail-open / fail-closed with Redis down | **Business** | Recommended **fail-open** + short TTL (aligned D-07); confirm |
-| P3.2 | 3 | SCG variant (WebFlux / WebMVC) | Technical | **Closed: WebFlux** (already in use) |
-| P3.3 | 3 | Public routes | Technical/business | Open |
-| P3.4 | 3 | Role-per-route matrix | Technical | Open |
-| P3.5 | 3 | Error code catalog | Technical | Open |
-| P3.6 | 3 | CORS origins | Technical | Open |
-| P3.7 | 3 | Rate limiting system (reuse vs SCG; move ceiling to the gateway) | Technical/security | **Closed:** reuse the project's `RedisRateLimiter`; global ceiling to the gateway; `@RateLimit` stays in the services |
-| P3.8 | 3 | Network exposure of the services | Operation/security | Open |
-| P4.1 | 4 | `min_iat` in the services | Technical | **Closed: No** (only the gateway) |
-| P4.2 | 4 | Role rules in the services | Technical/security | **Closed: No** (role only at the gateway; services only domain; mTLS P5.6 compensates) |
-| P4.3 | 4 | Inventory of domain rules | Technical | Open |
-| P5.1 | 5 | Inventory of service-to-service calls | Technical | Open |
-| P5.2 | 5 | Service token format | Technical | Open |
-| P5.3 | 5 | Service client authentication | Security | Open |
-| P5.4 | 5 | Path of the internal calls | Technical | Open |
-| P5.5 | 5 | Asynchronous messaging | Technical | Open |
-| P5.6 | 5 | Internal mTLS gateway↔services (compensates the role removal in services) | Security/infra | Open (later hardening) |
-| P6.1 | 6 | Audit storage | Operation | Open |
-| P6.2 | 6 | Metrics and alerts | Operation | Open |
-| P6.3 | 6 | Frontend owner and date | Organization | Open |
-| P7.1 | 7 | Date and window of the cut | **Business** | Open |
-| P7.2 | 7 | Communication to users | **Business** | Open |
-| P7.3 | 7 | Rollback plan | Operation | Open |
-| P7.4 | 7 | Go/no-go criteria | Operation | Open |
-| P7.5 | 7 | Production keys | Operation | Open |
-| P8.1 | 8 | Domain effects of the ban | **Business** | Open |
-| P8.2 | 8 | Orchestration of `acquireRole` | Technical/business | Open |
-| P8.3 | 8 | Messaging broker | Technical | Open |
-| P8.4 | 8 | Event schemas | Technical | Open |
-| P8.5 | 8 | Content of the users replica | Technical | Open |
-| P8.6 | 8 | Data migration | Technical/operation | Open |
-| P8.7 | 8 | Account deletion (Law 1581) | **Business/legal** | Open |
-| P8.8 | 8 | Own issuer vs. Keycloak | Technical | Open |
+| P1.1 | 1 | Almacenamiento de la clave privada | Técnico/operación | **Cerrado: `.env`+compose** (gestor de prod = deuda) |
+| P1.2 | 1 | Procedimiento de rotación de claves | Operación | **Cerrado** (JWKS multi-clave; periodicidad al montar prod) |
+| P1.3 | 1 | Valor de `iss` | Técnico | **Cerrado: `https://auth.serviya.local`** |
+| P1.4 | 1 | Valor de `aud` | Técnico | **Cerrado: `marketplace-api`** |
+| P1.5 | 1 | Vida del access token | Técnico | **Cerrado: 15m** (`JWT_ACCESS_TTL`) |
+| P1.6 | 1 | Usar `typ: at+jwt` | Técnico | **Cerrado: Sí** |
+| P1.7 | 1 | Versión del JDK (CVE-2022-21449) | Técnico | **Cerrado:** temurin:21, a salvo |
+| P1.8 | 1 | Coordinación con el equipo de chat (HS256→ES256) | Organización | **Cerrado** (docs del chat actualizados + aviso) |
+| P2.1 | 2 | Almacenamiento del refresh en el cliente | Técnico/seguridad | Abierto |
+| P2.2 | 2 | Protección CSRF | Seguridad | Abierto |
+| P2.3 | 2 | Vida del refresh y expiración absoluta | Técnico/negocio | Abierto |
+| P2.4 | 2 | Período de gracia ante reuso | Técnico | Abierto |
+| P2.5 | 2 | Eventos que escriben `min_iat` | Técnico/negocio | Abierto |
+| P2.6 | 2 | Infraestructura de Redis | Operación | Abierto |
+| P2.7 | 2 | Bloqueo por intentos fallidos | Seguridad/negocio | Abierto |
+| P3.1 | 3 | Fail-open / fail-closed ante Redis caído | **Negocio** | Recomendado **fail-open** + TTL corto (alineado D-07); confirmar |
+| P3.2 | 3 | Variante de SCG (WebFlux / WebMVC) | Técnico | **Cerrado: WebFlux** (ya en uso) |
+| P3.3 | 3 | Rutas públicas | Técnico/negocio | Abierto |
+| P3.4 | 3 | Matriz de rol por ruta | Técnico | Abierto |
+| P3.5 | 3 | Catálogo de códigos de error | Técnico | Abierto |
+| P3.6 | 3 | Orígenes CORS | Técnico | Abierto |
+| P3.7 | 3 | Sistema de rate limiting (reutilizar vs SCG; mover techo al gateway) | Técnico/seguridad | **Cerrado:** reutilizar `RedisRateLimiter` del proyecto; techo global al gateway; `@RateLimit` se queda en servicios |
+| P3.8 | 3 | Exposición de red de los servicios | Operación/seguridad | Abierto |
+| P4.1 | 4 | `min_iat` en los servicios | Técnico | **Cerrado: No** (solo el gateway) |
+| P4.2 | 4 | Reglas de rol en los servicios | Técnico/seguridad | **Cerrado: No** (rol solo en el gateway; servicios solo dominio; compensa mTLS P5.6) |
+| P4.3 | 4 | Inventario de reglas de dominio | Técnico | Abierto |
+| P5.1 | 5 | Inventario de llamadas servicio a servicio | Técnico | Abierto |
+| P5.2 | 5 | Formato del token de servicio | Técnico | Abierto |
+| P5.3 | 5 | Autenticación de clientes de servicio | Seguridad | Abierto |
+| P5.4 | 5 | Ruta de las llamadas internas | Técnico | Abierto |
+| P5.5 | 5 | Mensajería asíncrona | Técnico | Abierto |
+| P5.6 | 5 | mTLS interno gateway↔servicios (compensa la quita de rol en servicios) | Seguridad/infra | **Cerrado/aplazado (2026-11-22):** se difiere al **service mesh** planeado (mTLS transparente); mientras tanto compensa el aislamiento de red (P3.8) |
+| P6.1 | 6 | Almacenamiento de la auditoría | Operación | Abierto |
+| P6.2 | 6 | Métricas y alertas | Operación | Abierto |
+| P6.3 | 6 | Responsable y fecha del frontend | Organización | Abierto |
+| P7.1 | 7 | Fecha y ventana del corte | **Negocio** | Abierto |
+| P7.2 | 7 | Comunicación a usuarios | **Negocio** | Abierto |
+| P7.3 | 7 | Plan de reversión | Operación | Abierto |
+| P7.4 | 7 | Criterios go/no-go | Operación | Abierto |
+| P7.5 | 7 | Claves de producción | Operación | Abierto |
+| P8.1 | 8 | Efectos de dominio del baneo | **Negocio** | Abierto |
+| P8.2 | 8 | Orquestación de `acquireRole` | Técnico/negocio | Abierto |
+| P8.3 | 8 | Broker de mensajería | Técnico | Abierto |
+| P8.4 | 8 | Esquemas de eventos | Técnico | Abierto |
+| P8.5 | 8 | Contenido de la réplica de usuarios | Técnico | Abierto |
+| P8.6 | 8 | Migración de datos | Técnico/operación | Abierto |
+| P8.7 | 8 | Eliminación de cuenta (Ley 1581) | **Negocio/legal** | Abierto |
+| P8.8 | 8 | Emisor propio vs. Keycloak | Técnico | Abierto |
