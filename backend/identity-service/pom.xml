@@ -17,7 +17,23 @@
 	<properties>
 		<java.version>21</java.version>
 		<mapstruct.version>1.5.5.Final</mapstruct.version>
+		<!-- Spring Cloud Contract (Fase 8A Slice 1): identity-service es el PRODUCTOR del contrato del JWKS.
+		     Se importa SOLO spring-cloud-contract-dependencies (NO spring-cloud-dependencies) para no alterar
+		     las versiones transitivas de resilience4j 2.3.0. -->
+		<spring-cloud-contract.version>4.3.0</spring-cloud-contract.version>
 	</properties>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.springframework.cloud</groupId>
+				<artifactId>spring-cloud-contract-dependencies</artifactId>
+				<version>${spring-cloud-contract.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<dependencies>
 		<dependency>
@@ -64,9 +80,9 @@
 			<version>2.3.0</version>
 		</dependency>
 
-		<!-- BD COMPARTIDA con el monolito (Fase 8A: "sin separar BD"). NO Flyway: el esquema de las tablas de
-		     usuario lo gobierna mysql/create_database.sql + ddl-auto del monolito. Identity mapea las mismas
-		     tablas (ddl-auto: validate) y es el unico ESCRITOR de la identidad. -->
+		<!-- BD COMPARTIDA con el monolito (Fase 8A: "sin separar BD"). NO Flyway: el esquema de las tablas
+		     compartidas lo gobierna Flyway en el monolito (M25, V1..V5). Identity mapea las mismas tablas
+		     (ddl-auto: validate) y es el unico ESCRITOR de la identidad. -->
 		<dependency>
 			<groupId>com.mysql</groupId>
 			<artifactId>mysql-connector-j</artifactId>
@@ -95,7 +111,7 @@
 		<dependency>
 			<groupId>com.nimbusds</groupId>
 			<artifactId>nimbus-jose-jwt</artifactId>
-			<version>9.37.3</version>
+			<version>9.48</version>
 		</dependency>
 
 		<dependency>
@@ -124,6 +140,18 @@
 			<artifactId>spring-security-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- Spring Cloud Contract: productor del contrato JWKS consumido por api-gateway (T6.20). -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-contract-verifier</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- H2 en memoria para tests de contexto sin MySQL. -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<build>
@@ -138,6 +166,16 @@
 							<artifactId>lombok</artifactId>
 						</exclude>
 					</excludes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.springframework.cloud</groupId>
+				<artifactId>spring-cloud-contract-maven-plugin</artifactId>
+				<version>${spring-cloud-contract.version}</version>
+				<extensions>true</extensions>
+				<configuration>
+					<testFramework>JUNIT5</testFramework>
+					<baseClassForTests>com.parosurvivors.identity.contract.ContractVerifierBase</baseClassForTests>
 				</configuration>
 			</plugin>
 			<plugin>

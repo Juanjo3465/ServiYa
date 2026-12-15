@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+  labels: { app: identity-service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: identity-service }
+  template:
+    metadata:
+      labels: { app: identity-service }
+    spec:
+      containers:
+        - name: identity-service
+          image: serviya-identity-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8083 }
+            - { name: management, containerPort: 9090 }
+          envFrom:
+            - secretRef: { name: serviya-secrets }
+          env:
+            - name: DB_URL
+              value: jdbc:mysql://mysql-serviya:3306/marketplace_services?useUnicode=true&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC
+            - { name: DDL_AUTO, value: validate }
+            - { name: SERVER_PORT, value: "8083" }
+            - { name: MANAGEMENT_PORT, value: "9090" }
+            - { name: JWT_ISSUER, value: https://auth.serviya.local }
+            - { name: JWT_AUDIENCE, value: marketplace-api }
+            - { name: SWAGGER_ENABLED, value: "false" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED, value: "true" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE, value: "readinessState,db" }
+            - { name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE, value: "livenessState" }
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 9090 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 9090 }
+            initialDelaySeconds: 90
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: identity-service
+spec:
+  selector: { app: identity-service }
+  ports:
+    - { name: http, port: 8083, targetPort: 8083 }
+    - { name: management, port: 9090, targetPort: 9090 }

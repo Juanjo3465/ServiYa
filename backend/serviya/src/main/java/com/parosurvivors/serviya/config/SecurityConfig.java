@@ -117,8 +117,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/auth/**").permitAll()
                 // --- Público: documentación OpenAPI/Swagger ---
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
-                // --- Público: JWKS (clave pública ES256; la consumen gateway y servicios por la red interna) ---
-                .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
+                // (JWKS movido a identity-service en Fase 8A — Slice 1: GET http://identity-service:8083/.well-known/jwks.json)
 
                 // Área propia del oferente: SIEMPRE login. ANTES de la regla pública de abajo para que "me"
                 // no haga match con el comodín del id.

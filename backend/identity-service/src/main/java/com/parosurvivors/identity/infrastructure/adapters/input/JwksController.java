@@ -1,28 +1,26 @@
-package com.parosurvivors.serviya.users.infrastructure.adapters.input;
+package com.parosurvivors.identity.infrastructure.adapters.input;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtKeys;
+import com.parosurvivors.identity.infrastructure.security.JwtKeys;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.concurrent.TimeUnit;
-
 /**
- * Publica el conjunto de claves públicas (JWKS) con el que gateway y servicios verifican los access tokens
- * ES256 que emite este monolito (Fase 1, {@code guia-implementacion-auth.md}, T1.5). Endpoint estándar y
- * <b>público</b> ({@code GET /.well-known/jwks.json}); solo expone la clave <b>pública</b> (nunca el
- * parámetro privado {@code d}).
+ * Publica el conjunto de claves públicas (JWKS) con el que gateway y microservicios verifican los access
+ * tokens ES256 emitidos por {@code identity-service} (Fase 8A — Slice 1, T1.5). Endpoint estándar y
+ * <b>público</b> en la red interna ({@code GET /.well-known/jwks.json}); solo expone la clave
+ * <b>pública</b> (nunca el parámetro privado {@code d}).
  *
- * <p>Se construye con Nimbus a partir de la clave pública y el {@code kid}; está diseñado para publicar
- * varias claves (necesario para la rotación, P1.2). El {@code Cache-Control: max-age=300} permite a los
- * verificadores cachear el JWKS y refrescarlo tras una rotación.
+ * <p>El {@code Cache-Control: max-age=300, public} permite a los verificadores cachear el JWKS y
+ * refrescarlo tras una rotación de clave.
  */
 @RestController
 public class JwksController {

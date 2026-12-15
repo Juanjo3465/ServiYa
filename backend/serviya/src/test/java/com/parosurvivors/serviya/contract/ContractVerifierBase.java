@@ -12,9 +12,7 @@ import com.parosurvivors.serviya.users.application.ports.input.TokenSessionServi
 import com.parosurvivors.serviya.users.application.ports.input.UserAuthenticationServicePort;
 import com.parosurvivors.serviya.users.domain.RoleName;
 import com.parosurvivors.serviya.users.infrastructure.adapters.input.AuthController;
-import com.parosurvivors.serviya.users.infrastructure.adapters.input.JwksController;
 import com.parosurvivors.serviya.users.infrastructure.mappers.UserWebMapper;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtKeys;
 import com.parosurvivors.serviya.users.infrastructure.security.JwtTestSupport;
 
 import io.restassured.module.mockmvc.RestAssuredMockMvc;
@@ -48,8 +46,6 @@ public abstract class ContractVerifierBase {
 
     @BeforeEach
     void setup() {
-        JwksController jwksController = new JwksController(new JwtKeys(JwtTestSupport.properties()));
-
         UserAuthenticationServicePort authService = mock(UserAuthenticationServicePort.class);
         when(authService.login(any())).thenReturn(new AuthResult(
                 SAMPLE_JWT,
@@ -70,6 +66,7 @@ public abstract class ContractVerifierBase {
                 mock(RateLimiter.class),
                 JwtTestSupport.properties());
 
-        RestAssuredMockMvc.standaloneSetup(jwksController, authController);
+        // Desde Fase 8A Slice 1 el contrato del JWKS vive en identity-service; aquí queda AuthController hasta Slice 2.
+        RestAssuredMockMvc.standaloneSetup(authController);
     }
 }

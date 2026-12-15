@@ -676,8 +676,10 @@ Solo dos usos la saltan: `config/SecurityConfig` (clases JWT de `users` para ver
 El monolito **conserva `UserQueryApi`/`UserContactApi` leyendo las tablas `users`/`roles` compartidas** (sin
 salto de red en reports/stats/admin). Solo **auth + escrituras** se mueven a identity; `UserCommandApi` del
 monolito pasa a **cliente HTTP** → identity. Identity es el **único ESCRITOR** de la identidad; mapea las
-tablas con `ddl-auto: validate` (el esquema lo sigue gobernando `create_database.sql` + el `update` del
-monolito; **sin Flyway**, a diferencia de notif, porque la BD es compartida).
+tablas con `ddl-auto: validate` (el esquema lo gobierna **Flyway en el monolito**, M25 `V1..V5`; **sin Flyway**
+en identity porque la BD es compartida). En volumen limpio, `identity-service` arranca tras el healthcheck de
+`backend` (`depends_on: backend: condition: service_healthy` en `docker-compose.yml` + `restart: on-failure`)
+para garantizar que Flyway ya aplicó `V1..V5` antes de `ddl-auto: validate` (I8A-06).
 
 **Slicing:**
 - [x] **Slice 0 — andamiaje** (2026-11-10). `backend/identity-service/` arranca: pom (web, data-jpa, security,
@@ -685,16 +687,30 @@ monolito; **sin Flyway**, a diferencia de notif, porque la BD es compartida).
   mapstruct/lombok), `IdentityServiceApplication`, `application.yaml` (BD compartida, puerto 8083, management
   9090 no publicado), `SecurityConfig` placeholder (`permitAll`), Dockerfile. **No mueve código ni toca el
   sistema corriendo.** Compila (BUILD SUCCESS).
-- [ ] **Slice 1 — emisor + JWKS.** Mover `JwtService` (emisor ES256), `JwtKeys`/`JwtProperties`,
-  `JwksController` (`/.well-known/jwks.json`) a identity. Repuntar `JWT_JWKS_URI` del **gateway** y del **chat**
-  del monolito (`:8079`) a identity. El monolito deja de ser emisor/JWKS (ya es resource server desde 4A).
+- [x] **Slice 1 — emisor + JWKS** (2026-12-14). Portados `JwtProperties`, `JwtKeys`, `JwtService` (emisor ES256),
+  `TokenProviderPort`, `IssuedToken`, `RoleName` y `JwksController` (`GET /.well-known/jwks.json`, `max-age=300`,
+  sin parámetro privado `d`) a `backend/identity-service/`; endurecido `SecurityConfig` (`/.well-known/jwks.json`,
+  `/actuator/**` y OpenAPI públicos; resto `authenticated()`). Retirado `JwksController` y su contrato del monolito
+  (el monolito conserva `JwtService`/`JwtKeys` solo de forma transitoria hasta Slice 2/4 compartiendo el mismo par
+  de claves por entorno). Servicio `identity-service` cableado en `docker-compose.yml` (`:8083` interno, `:9090`
+  management, `ddl-auto: validate`) y en `prometheus.yml`. Repuntados `JWT_JWKS_URI`/`JWT_JWKS_URL` en `api-gateway`,
+  `notifications-service` y `chat-service` a `identity-service:8083`. Contrato SCC `shouldPublishEs256Jwks.groovy`
+  movido a `identity-service`, `JwksStubRunnerContractTest` del gateway y job `contract-stub-runner` de CI
+  repuntados a `com.parosurvivors:identity-service:0.0.1-SNAPSHOT:stubs`. Verificado: `identity-service` 12/12
+  (incluido `JwksTest`), `api-gateway` stub-runner 1/1, `serviya` 15/15, `promtool` OK.
 - [ ] **Slice 2 — auth.** Mover `AuthController` (`/api/v1/auth/**`), `RefreshTokenService`, el **escritor de
-  `min_iat`** (`RedisTokenRevocationAdapter`), reset de contraseña y los schedulers de limpieza. Añadir la ruta
-  `/api/v1/auth/**` → identity en el gateway. Identity pasa a emisor **+ resource server** (verifica su propio
-  access token con su clave pública) con la matriz de autorización que traía el monolito.
+  `min_iat`** (`RedisTokenRevocationAdapter` con usuario ACL dedicado `svc-identity-coord`, I8A-07), reset de
+  contraseña y los schedulers de limpieza. Añadir la ruta `/api/v1/auth/**` → identity en el gateway. Identity
+  pasa a emisor **+ resource server** (verifica su propio access token con su clave pública) con la matriz de
+  autorización que traía el monolito.
+  **Guardrail obligatorio (I8A-08):** (a) retirar `JWT_PRIVATE_KEY` y el emisor `JwtService` del monolito;
+  (b) portar intactos **M27** (verificación de email, `@StrongPassword`, `verify-email-resend`), **M28**
+  (`security_audit` + métrica) y **B9** (`DistributedLock` en schedulers de limpieza).
 - [ ] **Slice 3 — admin de usuarios + escrituras.** Mover la gestión admin de usuarios y la impl de
   `UserCommandApi`; en el monolito, `UserCommandApi` se vuelve **cliente HTTP** → identity (admin/moderation).
   `UserQueryApi`/`UserContactApi` se quedan leyendo la BD compartida (Estrategia B).
+  **Guardrail obligatorio (I8A-08):** preservar **B5** (`AdminActionGuard` — bloqueo de auto-baneo / auto-revocación
+  / último admin).
 - [ ] **Slice 4 — monolito resource server puro.** Desacoplar `config/SecurityConfig` de
   `users.infrastructure.security.*` (copia propia de verificación en el monolito). `compose` + gateway
   cableados; e2e desde cero.
@@ -770,33 +786,33 @@ _(completar durante la implementación)_
 | P1.6 | 1 | Usar `typ: at+jwt` | Técnico | **Cerrado: Sí** |
 | P1.7 | 1 | Versión del JDK (CVE-2022-21449) | Técnico | **Cerrado:** temurin:21, a salvo |
 | P1.8 | 1 | Coordinación con el equipo de chat (HS256→ES256) | Organización | **Cerrado** (docs del chat actualizados + aviso) |
-| P2.1 | 2 | Almacenamiento del refresh en el cliente | Técnico/seguridad | Abierto |
-| P2.2 | 2 | Protección CSRF | Seguridad | Abierto |
-| P2.3 | 2 | Vida del refresh y expiración absoluta | Técnico/negocio | Abierto |
-| P2.4 | 2 | Período de gracia ante reuso | Técnico | Abierto |
-| P2.5 | 2 | Eventos que escriben `min_iat` | Técnico/negocio | Abierto |
-| P2.6 | 2 | Infraestructura de Redis | Operación | Abierto |
-| P2.7 | 2 | Bloqueo por intentos fallidos | Seguridad/negocio | Abierto |
-| P3.1 | 3 | Fail-open / fail-closed ante Redis caído | **Negocio** | Recomendado **fail-open** + TTL corto (alineado D-07); confirmar |
+| P2.1 | 2 | Almacenamiento del refresh en el cliente | Técnico/seguridad | **Cerrado:** cookie `HttpOnly` (`serviya_refresh`, `Path=/api/v1/auth`) |
+| P2.2 | 2 | Protección CSRF | Seguridad | **Cerrado:** `SameSite=Strict` + CORS con allowlist estricta (nunca `*`) |
+| P2.3 | 2 | Vida del refresh y expiración absoluta | Técnico/negocio | **Cerrado:** `30d` absoluta (`JWT_REFRESH_TTL`), sin extensión al rotar |
+| P2.4 | 2 | Período de gracia ante reuso | Técnico | **Cerrado:** `15s` (`JWT_REFRESH_GRACE`) |
+| P2.5 | 2 | Eventos que escriben `min_iat` | Técnico/negocio | **Cerrado:** baneo, cambio/reset de contraseña, cambio de roles, `logout-all`, borrado de cuenta |
+| P2.6 | 2 | Infraestructura de Redis | Operación | **Cerrado:** `redis-coord` dedicada (Redis 8.2.10, `noeviction`, AOF, ACL por servicio) |
+| P2.7 | 2 | Bloqueo por intentos fallidos | Seguridad/negocio | **Cerrado:** cuotas deslizantes por IP (`login-ip: 10/15m`) en el gateway + auditoría `LOGIN_FAILURE` |
+| P3.1 | 3 | Fail-open / fail-closed ante Redis caído | **Negocio** | **Cerrado:** `fail-open` en `min_iat` y `login-ip` (TTL corto 15m + breaker `redis-coord`); `fail-closed` en registro/reset/verify-email |
 | P3.2 | 3 | Variante de SCG (WebFlux / WebMVC) | Técnico | **Cerrado: WebFlux** (ya en uso) |
-| P3.3 | 3 | Rutas públicas | Técnico/negocio | Abierto |
-| P3.4 | 3 | Matriz de rol por ruta | Técnico | Abierto |
-| P3.5 | 3 | Catálogo de códigos de error | Técnico | Abierto |
-| P3.6 | 3 | Orígenes CORS | Técnico | Abierto |
+| P3.3 | 3 | Rutas públicas | Técnico/negocio | **Cerrado:** allowlist explícita en `GatewaySecurityConfig`; JWKS privado (solo red interna); Swagger desactivable por `SWAGGER_ENABLED` |
+| P3.4 | 3 | Matriz de rol por ruta | Técnico | **Cerrado:** centralizada en `GatewaySecurityConfig` (admin/offerer/client/autenticado) |
+| P3.5 | 3 | Catálogo de códigos de error | Técnico | **Cerrado:** contrato 4.4 + códigos transversales en `CHECKLIST-TRANSVERSAL-SERVICIOS.md` (`TOKEN_*`, `UNAUTHORIZED`, `FORBIDDEN`, `VALIDATION_FAILED`, `BUSINESS_RULE`, `RATE_LIMITED`, `INTERNAL_ERROR`) |
+| P3.6 | 3 | Orígenes CORS | Técnico | **Cerrado:** `GATEWAY_CORS_ALLOWED_ORIGINS` (allowlist por entorno, `allow-credentials: true`, sin `*`) |
 | P3.7 | 3 | Sistema de rate limiting (reutilizar vs SCG; mover techo al gateway) | Técnico/seguridad | **Cerrado:** reutilizar `RedisRateLimiter` del proyecto; techo global al gateway; `@RateLimit` se queda en servicios |
-| P3.8 | 3 | Exposición de red de los servicios | Operación/seguridad | Abierto |
+| P3.8 | 3 | Exposición de red de los servicios | Operación/seguridad | **Cerrado:** solo el gateway se publica al host (`:8080`); backend/identity/notif/chat y puertos `:9090` son solo red interna |
 | P4.1 | 4 | `min_iat` en los servicios | Técnico | **Cerrado: No** (solo el gateway) |
 | P4.2 | 4 | Reglas de rol en los servicios | Técnico/seguridad | **Cerrado: No** (rol solo en el gateway; servicios solo dominio; compensa mTLS P5.6) |
-| P4.3 | 4 | Inventario de reglas de dominio | Técnico | Abierto |
+| P4.3 | 4 | Inventario de reglas de dominio | Técnico | **Cerrado:** `requireOwnership`/`requireParticipant`/`AdminActionGuard` (B5) + default `authenticated()` (M1) en servicios |
 | P5.1 | 5 | Inventario de llamadas servicio a servicio | Técnico | Abierto |
 | P5.2 | 5 | Formato del token de servicio | Técnico | Abierto |
 | P5.3 | 5 | Autenticación de clientes de servicio | Seguridad | Abierto |
 | P5.4 | 5 | Ruta de las llamadas internas | Técnico | Abierto |
 | P5.5 | 5 | Mensajería asíncrona | Técnico | Abierto |
 | P5.6 | 5 | mTLS interno gateway↔servicios (compensa la quita de rol en servicios) | Seguridad/infra | **Cerrado/aplazado (2026-11-22):** se difiere al **service mesh** planeado (mTLS transparente); mientras tanto compensa el aislamiento de red (P3.8) |
-| P6.1 | 6 | Almacenamiento de la auditoría | Operación | Abierto |
-| P6.2 | 6 | Métricas y alertas | Operación | Abierto |
-| P6.3 | 6 | Responsable y fecha del frontend | Organización | Abierto |
+| P6.1 | 6 | Almacenamiento de la auditoría | Operación | **Cerrado:** tabla `security_audit` (Flyway V5, M28) con `actor_id`, `target_type`, `target_id` + métricas Micrometer |
+| P6.2 | 6 | Métricas y alertas | Operación | **Cerrado:** Prometheus + Grafana (`serviya-auth-edge.json`, `serviya-redis.json`) + `prometheus-alerts.yml` (23 reglas) |
+| P6.3 | 6 | Responsable y fecha del frontend | Organización | **Cerrado:** cliente actualizado (refresh transparente + `credentials: include`, M46 cerrado) |
 | P7.1 | 7 | Fecha y ventana del corte | **Negocio** | Abierto |
 | P7.2 | 7 | Comunicación a usuarios | **Negocio** | Abierto |
 | P7.3 | 7 | Plan de reversión | Operación | Abierto |

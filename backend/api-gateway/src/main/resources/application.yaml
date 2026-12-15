@@ -157,7 +157,7 @@ resilience4j:
 serviya:
   security:
     jwt:
-      jwks-uri: ${JWT_JWKS_URI:http://localhost:8079/.well-known/jwks.json}
+      jwks-uri: ${JWT_JWKS_URI:http://localhost:8083/.well-known/jwks.json}
       issuer: ${JWT_ISSUER:https://auth.serviya.local}
       audience: ${JWT_AUDIENCE:marketplace-api}
       clock-skew: ${JWT_CLOCK_SKEW:60s}

@@ -959,8 +959,9 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
   > el stub del productor y verifica el consumo del contrato JWKS → un cambio de forma del emisor rompe el
   > build del consumidor. Va en un **job de CI dedicado** `contract-stub-runner` (instala el stub del monolito y
   > corre el test `@Tag("stubrunner")` con `-Dgroups=stubrunner`); el build normal lo excluye
-  > (`excludedGroups=stubrunner`). **REGLA:** al mover el emisor del JWKS a `identity-service` (Fase 8A Slice 1),
-  > repuntar el productor del stub a ese servicio y actualizar el job dedicado.
+  > (`excludedGroups=stubrunner`). **HECHO (2026-12-14, Fase 8A Slice 1):** el contrato JWKS
+  > (`shouldPublishEs256Jwks.groovy`), `JwksStubRunnerContractTest` y el job `contract-stub-runner` ya apuntan a
+  > `identity-service` (`com.parosurvivors:identity-service:0.0.1-SNAPSHOT:stubs`).
 
   > **🔎 AUDITORÍA TRANSVERSAL (2026-12-14) — raíz de M42, tras M27.** Se revisaron los 5 servicios contra las
   > decisiones ya resueltas. **Verificado OK:** CI matrix (5 servicios + frontend); Flyway+`validate` (serviya,

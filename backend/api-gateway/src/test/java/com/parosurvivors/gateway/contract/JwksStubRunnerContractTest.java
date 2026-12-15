@@ -37,12 +37,12 @@ class JwksStubRunnerContractTest {
 
     @RegisterExtension
     static final StubRunnerExtension stubRunner = new StubRunnerExtension()
-            .downloadStub("com.parosurvivors", "serviya", "0.0.1-SNAPSHOT", "stubs")
+            .downloadStub("com.parosurvivors", "identity-service", "0.0.1-SNAPSHOT", "stubs")
             .stubsMode(StubRunnerProperties.StubsMode.LOCAL);
 
     @Test
     void elGatewayConsumeElContratoDelJwksDelEmisor() throws Exception {
-        String base = stubRunner.findStubUrl("serviya").toString();
+        String base = stubRunner.findStubUrl("identity-service").toString();
 
         HttpResponse<String> res = HttpClient.newHttpClient().send(
                 HttpRequest.newBuilder(URI.create(base + "/.well-known/jwks.json")).GET().build(),

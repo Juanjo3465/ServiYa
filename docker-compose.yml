@@ -18,8 +18,8 @@ services:
       # Lab 04 (Secure Channel): el borde HTTPS es https://<host>:8443; se conservan los orígenes
       # http para el dev server de Vite (:5173) que habla directo con el gateway.
       GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081,http://192.168.1.2:8081,https://localhost:8443,https://127.0.0.1:8443,https://192.168.1.2:8443,https://nonfervently-expiational-amani.ngrok-free.dev}
-      # Validacion del access token ES256 (Fase 3): el JWKS lo sirve el monolito en la red interna.
-      JWT_JWKS_URI: ${JWT_JWKS_URI:-http://backend:8080/.well-known/jwks.json}
+      # Validacion del access token ES256 (Fase 8A Slice 1): el JWKS lo sirve identity-service por la red interna.
+      JWT_JWKS_URI: ${JWT_JWKS_URI:-http://identity-service:8083/.well-known/jwks.json}
       JWT_ISSUER: ${JWT_ISSUER:-https://auth.serviya.local}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-marketplace-api}
       JWT_CLOCK_SKEW: ${JWT_CLOCK_SKEW:-60s}
@@ -42,9 +42,55 @@ services:
       GATEWAY_TIMEOUT_MONOLITH: ${GATEWAY_TIMEOUT_MONOLITH:-20s}
       GATEWAY_TIMEOUT_DEFAULT: ${GATEWAY_TIMEOUT_DEFAULT:-5s}
     depends_on:
+      - identity-service
       - backend
       - notifications-service
       - chat-service
+    networks:
+      - default
+      - redis-net
+
+  # ---------------------------------------------------------------------------------------------------
+  # identity-service: microservicio de identidad (Fase 8A — separación SIN separar BD).
+  # Slice 1: emisor ES256 + autoridad del JWKS (GET /.well-known/jwks.json) por la red interna (:8083).
+  # Puerto de gestión :9090 no publicado al host (scrapeado por Prometheus). Comparte MySQL (ddl-auto: validate).
+  # Orden de arranque (I8A-06): espera a que `backend` esté healthy (tras aplicar Flyway) para que
+  # `ddl-auto: validate` no falle en volumen limpio; `restart: on-failure` cubre reinicios transitorios.
+  # ---------------------------------------------------------------------------------------------------
+  identity-service:
+    build: ./backend/identity-service
+    container_name: serviya-identity
+    restart: on-failure
+    expose:
+      - "8083"
+    environment:
+      DB_URL: ${DB_URL}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DDL_AUTO: validate
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      JWT_KEY_ID: ${JWT_KEY_ID:-serviya-dev-1}
+      JWT_ISSUER: ${JWT_ISSUER:-https://auth.serviya.local}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-marketplace-api}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
+      JWT_REFRESH_GRACE: ${JWT_REFRESH_GRACE:-15s}
+      JWT_REFRESH_COOKIE_SECURE: ${JWT_REFRESH_COOKIE_SECURE:-true}
+      JWT_REFRESH_COOKIE_SAME_SITE: ${JWT_REFRESH_COOKIE_SAME_SITE:-Strict}
+      JWT_REVOCATION_CLOCK_SKEW: ${JWT_REVOCATION_CLOCK_SKEW:-60s}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9090/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     networks:
       - default
       - redis-net
@@ -123,6 +169,12 @@ services:
       # M25 (cutover): Flyway gobierna el esquema (default). En DEV añadimos la location de seeds para que un
       # volumen limpio se siembre (V2). En prod NO se incluye db/seed. ddl-auto queda en validate (default).
       FLYWAY_LOCATIONS: ${FLYWAY_LOCATIONS:-classpath:db/migration,classpath:db/seed}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9090/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 45s
     depends_on:
       mysql:
         condition: service_healthy
@@ -165,9 +217,9 @@ services:
       NOTIFICATIONS_DB_URL: jdbc:mysql://notifications-mysql:3306/serviya_notifications?useUnicode=true&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC
       NOTIFICATIONS_DB_USER: ${NOTIFICATIONS_DB_USER:-notifications}
       NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD}
-      # Resource server ES256 (Fase 4): verifica los JWT del emisor leyendo su JWKS por la red interna.
+      # Resource server ES256 (Fase 8A Slice 1): verifica los JWT leyendo el JWKS de identity-service por la red interna.
       # Ya NO usa JWT_SECRET (HS256).
-      JWT_JWKS_URI: ${JWT_JWKS_URI:-http://backend:8080/.well-known/jwks.json}
+      JWT_JWKS_URI: ${JWT_JWKS_URI:-http://identity-service:8083/.well-known/jwks.json}
       JWT_ISSUER: ${JWT_ISSUER:-https://auth.serviya.local}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-marketplace-api}
       JWT_CLOCK_SKEW: ${JWT_CLOCK_SKEW:-60s}
@@ -235,8 +287,8 @@ services:
       CHAT_DB_URL: jdbc:mysql://chat-mysql:3306/chat_db?useUnicode=true&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC
       CHAT_DB_USER: ${CHAT_DB_USER:-chat}
       CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD}
-      # JWKS directo del monolito (emisor) por la red interna; el gateway no expone el JWKS (P3.3, privado).
-      JWT_JWKS_URL: ${JWT_JWKS_URL:-http://backend:8080/.well-known/jwks.json}
+      # JWKS directo de identity-service (emisor, Fase 8A Slice 1) por la red interna; el gateway no expone el JWKS (P3.3, privado).
+      JWT_JWKS_URL: ${JWT_JWKS_URL:-http://identity-service:8083/.well-known/jwks.json}
       JWT_ISSUER: ${JWT_ISSUER:-https://auth.serviya.local}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-marketplace-api}
       ALLOWED_WS_ORIGINS: ${ALLOWED_WS_ORIGINS:-http://localhost:5173,http://localhost:8081}

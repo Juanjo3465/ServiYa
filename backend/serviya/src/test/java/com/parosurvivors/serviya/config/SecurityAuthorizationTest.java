@@ -88,12 +88,11 @@ class SecurityAuthorizationTest {
     }
 
     // ---------------------------------------------------------------------
-    // PÚBLICOS: sin JWT -> NO 401/403 (catálogo/reputación + jwks)
+    // PÚBLICOS: sin JWT -> NO 401/403 (catálogo/reputación; el JWKS vive en identity-service desde Fase 8A Slice 1)
     // ---------------------------------------------------------------------
 
     @Test
     void anonymous_publicCatalog_isAllowed() throws Exception {
-        mockMvc.perform(get("/.well-known/jwks.json")).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/services")).andExpect(notBlockedBySecurity());
         mockMvc.perform(get("/api/v1/services/search")).andExpect(notBlockedBySecurity());
         mockMvc.perform(get("/api/v1/categories")).andExpect(notBlockedBySecurity());

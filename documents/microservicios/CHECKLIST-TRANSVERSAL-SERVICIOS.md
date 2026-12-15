@@ -24,7 +24,7 @@ de decisiones transversales (auth, errores, correlación, métricas, CI).
 | `api-gateway` | Sí (JWKS + `min_iat`) | 4.4 (`GatewayErrorWriter`) | `X-Request-Id` (WebFlux) | Sí (`:9090`) | N/A | Sí |
 | `notifications-service` | Sí | 4.4 | `correlationId` | Sí (`:9090`) | Sí | Sí |
 | `chat-service` | Sí | RFC 9457 (`RATE_LIMITED`, `BAD_REQUEST`, `INTERNAL_ERROR` alineados) | `correlationId` | Sí (`:9090`) | Sí | Sí |
-| `identity-service` | Esqueleto Fase 8A | Pendiente Slice 1+ | `correlationId` (alineado) | Sí (`:9090`) | `validate` | Sí |
+| `identity-service` | Emisor + JWKS (RS en Slice 2) | 4.4 (`ErrorResponseContractTest` + `RestAccessErrorHandler`) | `correlationId` (`CorrelationIdMdcFilter` + test) | Sí (`:9090`) | `validate` (comparte Flyway V1–V5 del monolito) | Sí (+ stub-runner JWKS) |
 
 > **Nota sobre M44 (convergencia futura a RFC 9457):** hoy conviven 4.4 y RFC 9457 (ambos soportados por `api.js`);
 > la convergencia total a RFC 9457 se sigue aparte en M44.

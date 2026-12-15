@@ -17,8 +17,8 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     hibernate:
-      # validate (NO update): el esquema de las tablas de usuario lo gobierna create_database.sql + el
-      # ddl-auto del monolito. Identity solo valida que sus entidades casen; no modifica el esquema compartido.
+      # validate (NO update): el esquema compartido lo gobierna Flyway en el monolito (M25, V1..V5).
+      # Identity solo valida que sus entidades casen; no modifica el esquema compartido.
       ddl-auto: ${DDL_AUTO:validate}
     show-sql: false
 
@@ -49,7 +49,26 @@ management:
 
 springdoc:
   swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
     path: /swagger-ui.html
   api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
     path: /v3/api-docs
   packages-to-scan: com.parosurvivors.identity
+
+serviya:
+  security:
+    # Emisor ES256 + JWKS (Fase 8A — Slice 1). SOLO identity-service necesita JWT_PRIVATE_KEY.
+    jwt:
+      private-key: ${JWT_PRIVATE_KEY:}
+      public-key: ${JWT_PUBLIC_KEY:}
+      key-id: ${JWT_KEY_ID:serviya-dev-1}
+      issuer: ${JWT_ISSUER:https://auth.serviya.local}
+      audience: ${JWT_AUDIENCE:marketplace-api}
+      access-ttl: ${JWT_ACCESS_TTL:15m}
+      typ: ${JWT_TYP:at+jwt}
+      refresh-ttl: ${JWT_REFRESH_TTL:30d}
+      refresh-grace: ${JWT_REFRESH_GRACE:15s}
+      refresh-cookie-secure: ${JWT_REFRESH_COOKIE_SECURE:false}
+      refresh-cookie-same-site: ${JWT_REFRESH_COOKIE_SAME_SITE:Strict}
+      revocation-clock-skew: ${JWT_REVOCATION_CLOCK_SKEW:60s}

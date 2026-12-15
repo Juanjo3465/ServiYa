@@ -7,9 +7,11 @@ user healthcheck on #${HEALTHCHECK_HASH} +ping
 user monitor on #${MONITOR_HASH} ~* +@connection +ping +info +client|list +slowlog +latency +config|get +memory|usage +scan +type +ttl +pttl +strlen
 # notifications-service: SOLO comprueba que redis-coord responde (modo degradado D-07/1a). Sin acceso a claves.
 user svc-notifications-coord on #${SVC_NOTIFICATIONS_COORD_HASH} resetkeys resetchannels +@connection +ping
-# ~auth:min_iat:* lo escribe el monolito (emisor de identidad) en Fase 2B; el gateway lo LEE con su propio
-# usuario ACL (Fase 3). El SET con TTL viaja como `SET key val PX <ms>` → cubierto por +set (no hace falta +psetex).
+# ~auth:min_iat:* lo escribe el monolito hasta Fase 8A Slice 2; desde Slice 2 pasa a identity-service (svc-identity-coord).
 user svc-serviya-coord on #${SVC_SERVIYA_COORD_HASH} ~lock:* ~fence:* ~rl:* ~auth:min_iat:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists
+# identity-service (Fase 8A Slice 2, I8A-07): usuario ACL dedicado (no comparte svc-serviya-coord).
+# Escribe ~auth:min_iat:*, opera locks de schedulers (~lock:*, ~fence:*) y cuotas de auth/email (~rl:*).
+user svc-identity-coord on #${SVC_IDENTITY_COORD_HASH} ~lock:* ~fence:* ~rl:* ~auth:min_iat:* +@connection +ping +get +set +del +incr +pexpire +pttl +hmget +hset +time +zadd +zcard +zrange +zremrangebyscore +eval +evalsha +script|load +script|exists
 # gateway: LEE min_iat (~auth:min_iat:*, +get) y opera rate limiting en ~rl:* vía EVAL — techo global
 # token-bucket (TIME/HMGET/HSET/PEXPIRE) y cuotas de auth por IP en ventana deslizante (ZADD/ZCARD/ZRANGE/
 # ZREMRANGEBYSCORE, portadas del monolito en T4.9). NO hace locks (sin lock:*).
