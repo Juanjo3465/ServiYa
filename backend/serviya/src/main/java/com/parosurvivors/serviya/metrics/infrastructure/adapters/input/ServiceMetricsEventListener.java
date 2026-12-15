@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.metrics.application.ports.input.ServiceMetricsS
 import com.parosurvivors.serviya.shared.events.domain.RequestCreatedEvent;
 import com.parosurvivors.serviya.shared.events.domain.ServiceFeedbackRevertedEvent;
 import com.parosurvivors.serviya.shared.events.domain.ServiceFeedbackSubmittedEvent;
+import com.parosurvivors.serviya.shared.events.infrastructure.inbox.EventInbox;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -19,20 +20,26 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @RequiredArgsConstructor
 public class ServiceMetricsEventListener {
 
+    private static final String CONSUMER = "service-metrics";
+
     private final ServiceMetricsServicePort serviceMetricsServicePort;
+    private final EventInbox eventInbox;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackSubmitted(ServiceFeedbackSubmittedEvent event) {
-        serviceMetricsServicePort.applyFeedbackSubmitted(event.serviceId(), event.rating(), event.hasComment());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> serviceMetricsServicePort.applyFeedbackSubmitted(event.serviceId(), event.rating(), event.hasComment()));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackReverted(ServiceFeedbackRevertedEvent event) {
-        serviceMetricsServicePort.applyFeedbackReverted(event.serviceId(), event.rating(), event.hasComment());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> serviceMetricsServicePort.applyFeedbackReverted(event.serviceId(), event.rating(), event.hasComment()));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onRequestCreated(RequestCreatedEvent event) {
-        serviceMetricsServicePort.incrementRequestsReceived(event.serviceId());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> serviceMetricsServicePort.incrementRequestsReceived(event.serviceId()));
     }
 }

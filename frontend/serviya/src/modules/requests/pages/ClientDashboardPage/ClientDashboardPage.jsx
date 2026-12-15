@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from 'react-router-dom';
-import { DashboardLayout, Icon, Modal, StatCard, ToastContainer, useToast, CLIENT_NAV, requestApi, feedbackApi } from '../../../../shared';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { DashboardLayout, Icon, Modal, StatCard, ToastContainer, useToast, useMyProfile, CLIENT_NAV, setActiveRole, requestApi, feedbackApi } from '../../../../shared';
 import { ReviewModal } from '../../components/ReviewModal/ReviewModal';
-import { metricsApi, notificationApi, profileApi, proposalApi } from '../../../../shared/api';
+import { metricsApi, notificationApi, proposalApi } from '../../../../shared/api';
 import { STATUS_MAP, formatDate, timeAgo, categoryIcon } from '../../utils';
 
 import './ClientDashboardPage.css';
@@ -41,11 +42,13 @@ export function ClientDashboardPage() {
     const [reschedTime, setReschedTime] = useState('09:00');
     const [clientMetrics, setClientMetrics] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [requests, setRequests] = useState([]);
-    const [loadingRequests, setLoadingRequests] = useState(true);
     const [notifications, setNotifications] = useState([]);
     const [loadingNotifications, setLoadingNotifications] = useState(true);
-    const [profile, setProfile] = useState(null);
+    const { data: profile } = useMyProfile();
+
+    // Entrar al panel de cliente fija el "rol activo" en CLIENTE, para que las páginas compartidas
+    // (perfil, notificaciones…) muestren el menú de cliente de forma coherente.
+    useEffect(() => { setActiveRole('CLIENT'); }, []);
 
     useEffect(() => {
         metricsApi.getMyMetrics()
@@ -54,27 +57,19 @@ export function ClientDashboardPage() {
             .finally(() => setLoading(false));
     }, [showToast]);
 
-    const loadRequests = useCallback(() => {
-        setLoadingRequests(true);
-        requestApi.getMyClientRequests({ page: 0, size: 5 })
-            .then(data => setRequests(data.content || []))
-            .catch(() => showToast('Error al cargar solicitudes', 'danger'))
-            .finally(() => setLoadingRequests(false));
-    }, [showToast]);
-
-    useEffect(() => { loadRequests(); }, [loadRequests]);
+    // Solicitudes del cliente (M46: React Query; refetch() refresca tras acciones).
+    const requestsQuery = useQuery({
+        queryKey: ['client-requests', { page: 0, size: 5 }],
+        queryFn: () => requestApi.getMyClientRequests({ page: 0, size: 5 }),
+    });
+    const requests = requestsQuery.data?.content ?? [];
+    const loadingRequests = requestsQuery.isPending;
 
     useEffect(() => {
         notificationApi.getNotifications({ page: 0, size: 3 })
             .then(data => setNotifications(data.content || []))
             .catch(() => {})
             .finally(() => setLoadingNotifications(false));
-    }, []);
-
-    useEffect(() => {
-        profileApi.getMyProfile()
-            .then(data => setProfile(data))
-            .catch(() => {});
     }, []);
 
     const userName = profile?.fullName || profile?.name || '';
@@ -87,35 +82,64 @@ export function ClientDashboardPage() {
             .finally(() => setLoadingProposals(false));
     }, []);
 
+    // M49: acciones de solicitud con useMutation + actualización optimista sobre ['client-requests'].
+    const queryClient = useQueryClient();
+    const patchReqStatus = (requestId, status) => {
+        queryClient.setQueriesData({ queryKey: ['client-requests'] }, (old) => {
+            if (!old?.content) return old;
+            return { ...old, content: old.content.map((r) => (r.requestId === requestId ? { ...r, status } : r)) };
+        });
+    };
+    const beginReqOptimistic = async (requestId, status) => {
+        await queryClient.cancelQueries({ queryKey: ['client-requests'] });
+        const snapshot = queryClient.getQueriesData({ queryKey: ['client-requests'] });
+        patchReqStatus(requestId, status);
+        return { snapshot };
+    };
+    const rollbackReq = (ctx) => ctx?.snapshot?.forEach(([key, data]) => queryClient.setQueryData(key, data));
+    const reconcileReq = () => queryClient.invalidateQueries({ queryKey: ['client-requests'] });
+
+    const cancelMutation = useMutation({
+        mutationFn: (id) => requestApi.cancelRequest(id),
+        onMutate: (id) => beginReqOptimistic(id, 'CANCELLED'),
+        onError: (err, _id, ctx) => { rollbackReq(ctx); showToast('Error al cancelar: ' + err.message, 'danger'); },
+        onSuccess: () => { setCancelOpen(false); setCancelTarget(null); showToast('Solicitud cancelada. Oferente notificado', 'success'); },
+        onSettled: reconcileReq,
+    });
+    const confirmMutation = useMutation({
+        mutationFn: async ({ requestId, rating, comment }) => {
+            await requestApi.confirmCompletion(requestId);
+            if (rating > 0 || comment) {
+                await feedbackApi.submitServiceFeedback(requestId, { rating: rating || null, comment: comment || null });
+            }
+        },
+        onMutate: ({ requestId }) => beginReqOptimistic(requestId, 'COMPLETED'),
+        onError: (err, _v, ctx) => { rollbackReq(ctx); showToast(err.message || 'Error al confirmar servicio', 'danger'); },
+        onSuccess: () => { setConfirmOpen(false); setSelectedRequest(null); showToast('Servicio confirmado y reseña enviada', 'success'); },
+        onSettled: reconcileReq,
+    });
+    const rescheduleMutation = useMutation({
+        mutationFn: ({ requestId, newDate }) => requestApi.rescheduleRequest(requestId, { newDate }),
+        onMutate: ({ requestId }) => beginReqOptimistic(requestId, 'RESCHEDULED'),
+        onError: (err, _v, ctx) => { rollbackReq(ctx); showToast(err.message || 'No se pudo reprogramar', 'danger'); },
+        onSuccess: () => {
+            setReschedOpen(false);
+            setReschedTarget(null);
+            setReschedDate('');
+            setReschedTime('09:00');
+            showToast('Solicitud reprogramada. Oferente notificado', 'success');
+        },
+        onSettled: reconcileReq,
+    });
+
     const handleCancel = () => {
         if (!cancelTarget) return;
-        requestApi.cancelRequest(cancelTarget.requestId)
-            .then(() => {
-                loadRequests();
-                setCancelOpen(false);
-                setCancelTarget(null);
-                showToast('Solicitud cancelada. Oferente notificado', 'success');
-            })
-            .catch(err => showToast('Error al cancelar: ' + err.message, 'danger'));
+        cancelMutation.mutate(cancelTarget.requestId);
     };
 
-    async function handleConfirmCompletion({ rating, comment } = {}) {
+    function handleConfirmCompletion({ rating, comment } = {}) {
         if (!selectedRequest) return;
-        try {
-            await requestApi.confirmCompletion(selectedRequest.requestId);
-            if (rating > 0 || comment) {
-                await feedbackApi.submitServiceFeedback(selectedRequest.requestId, { rating: rating || null, comment: comment || null });
-            }
-            setRequests(prev => prev.map(r =>
-                r.requestId === selectedRequest.requestId ? { ...r, status: 'COMPLETED' } : r
-            ));
-            setConfirmOpen(false);
-            setSelectedRequest(null);
-            showToast('Servicio confirmado y reseña enviada', 'success');
-            loadRequests();
-        } catch (e) {
-            showToast(e.message || 'Error al confirmar servicio', 'danger');
-        }
+        confirmMutation.mutate({ requestId: selectedRequest.requestId, rating, comment });
     }
 
     function openConfirmModal(req) {
@@ -123,28 +147,31 @@ export function ClientDashboardPage() {
         setConfirmOpen(true);
     }
 
-    const handleAcceptProposal = async (proposal) => {
-        try {
-            const newRequest = await proposalApi.acceptProposal(proposal.proposalId);
-            setProposals(prev => prev.filter(p => p.proposalId !== proposal.proposalId));
-            if (newRequest && newRequest.requestId) {
-                setRequests(prev => [newRequest, ...prev]);
-            }
-            showToast('Propuesta aceptada. Servicio reprogramado', 'success');
-        } catch (err) {
-            showToast(err.message || 'No se pudo aceptar la propuesta', 'danger');
-        }
-    };
+    // Las propuestas del dashboard son estado local (no una query): el optimista las quita de la lista al
+    // instante y las restaura si falla. Aceptar además reconcilia la lista de solicitudes (se reprograma).
+    const acceptProposalMutation = useMutation({
+        mutationFn: (proposalId) => proposalApi.acceptProposal(proposalId),
+        onMutate: (proposalId) => {
+            const snapshot = proposals;
+            setProposals((prev) => prev.filter((p) => p.proposalId !== proposalId));
+            return { snapshot };
+        },
+        onError: (err, _id, ctx) => { if (ctx) setProposals(ctx.snapshot); showToast(err.message || 'No se pudo aceptar la propuesta', 'danger'); },
+        onSuccess: () => { reconcileReq(); showToast('Propuesta aceptada. Servicio reprogramado', 'success'); },
+    });
+    const rejectProposalMutation = useMutation({
+        mutationFn: (proposalId) => proposalApi.rejectProposal(proposalId),
+        onMutate: (proposalId) => {
+            const snapshot = proposals;
+            setProposals((prev) => prev.filter((p) => p.proposalId !== proposalId));
+            return { snapshot };
+        },
+        onError: (err, _id, ctx) => { if (ctx) setProposals(ctx.snapshot); showToast(err.message || 'No se pudo rechazar la propuesta', 'danger'); },
+        onSuccess: () => showToast('Propuesta rechazada', 'success'),
+    });
 
-    const handleRejectProposal = async (proposal) => {
-        try {
-            await proposalApi.rejectProposal(proposal.proposalId);
-            setProposals(prev => prev.filter(p => p.proposalId !== proposal.proposalId));
-            showToast('Propuesta rechazada', 'success');
-        } catch (err) {
-            showToast(err.message || 'No se pudo rechazar la propuesta', 'danger');
-        }
-    };
+    const handleAcceptProposal = (proposal) => acceptProposalMutation.mutate(proposal.proposalId);
+    const handleRejectProposal = (proposal) => rejectProposalMutation.mutate(proposal.proposalId);
 
     const stats = clientMetrics ? [
         { icon: 'tasks', value: String(clientMetrics.activeRequests ?? 0), label: 'Solicitudes activas' },
@@ -198,6 +225,8 @@ export function ClientDashboardPage() {
                     </div>
                     {loadingRequests ? (
                         <div style={{ padding: '20px 0', color: 'var(--c-soft)', fontSize: '13px' }}>Cargando solicitudes...</div>
+                    ) : requestsQuery.isError ? (
+                        <div style={{ padding: '20px 0', color: 'var(--c-soft)', fontSize: '13px' }}>No se pudieron cargar las solicitudes</div>
                     ) : requests.length === 0 ? (
                         <div style={{ padding: '20px 0', color: 'var(--c-soft)', fontSize: '13px' }}>No tienes solicitudes activas</div>
                     ) : (
@@ -269,28 +298,12 @@ export function ClientDashboardPage() {
                 <div className="modal-title">Reprogramar solicitud</div>
                 <div className="modal-sub">Elige una nueva fecha y hora disponible del oferente</div>
                 <div className="input-group"><label className="label">Nueva fecha</label><input className="input" type="date" value={reschedDate} onChange={(e) => setReschedDate(e.target.value)} min={new Date().toISOString().split('T')[0]} /></div>
-                <div className="input-group"><label className="label">Nueva hora</label><select className="input" value={reschedTime} onChange={(e) => setReschedTime(e.target.value)}><option value="09:00">9:00 AM</option><option value="10:00">10:00 AM</option><option value="14:00">2:00 PM</option><option value="15:00">3:00 PM</option></select></div>
+                <div className="input-group"><label className="label">Nueva hora</label><input type="time" className="input" value={reschedTime} onChange={(e) => setReschedTime(e.target.value)} /></div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                     <button className="btn btn-ghost btn-full" onClick={() => { setReschedOpen(false); setReschedTarget(null); }}>Cancelar</button>
-                    <button className="btn btn-primary btn-full" disabled={!reschedDate} onClick={async () => {
+                    <button className="btn btn-primary btn-full" disabled={!reschedDate || rescheduleMutation.isPending} onClick={() => {
                         if (!reschedTarget || !reschedDate) return;
-                        try {
-                            const newDate = `${reschedDate}T${reschedTime}:00`;
-                            const result = await requestApi.rescheduleRequest(reschedTarget.requestId, { newDate });
-                            setRequests(prev => prev.map(r =>
-                                r.requestId === reschedTarget.requestId ? { ...r, status: 'RESCHEDULED' } : r
-                            ));
-                            if (result && result.requestId) {
-                                setRequests(prev => [result, ...prev]);
-                            }
-                            setReschedOpen(false);
-                            setReschedTarget(null);
-                            setReschedDate('');
-                            setReschedTime('09:00');
-                            showToast('Solicitud reprogramada. Oferente notificado', 'success');
-                        } catch (err) {
-                            showToast(err.message || 'No se pudo reprogramar', 'danger');
-                        }
+                        rescheduleMutation.mutate({ requestId: reschedTarget.requestId, newDate: `${reschedDate}T${reschedTime}:00` });
                     }}>Confirmar reprogramación</button>
                 </div>
             </Modal>

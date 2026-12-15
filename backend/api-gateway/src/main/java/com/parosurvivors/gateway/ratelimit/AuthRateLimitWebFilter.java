@@ -34,7 +34,11 @@ public class AuthRateLimitWebFilter implements WebFilter {
             "/api/v1/auth/register", "register-ip",
             "/api/v1/auth/password-reset", "reset-ip",
             "/api/v1/auth/password-reset/validate", "reset-validate-ip",
-            "/api/v1/auth/password-reset/confirm", "reset-confirm-ip");
+            "/api/v1/auth/password-reset/confirm", "reset-confirm-ip",
+            // M27: verificación de email. El confirm es público (frena flood anónimo contra la BD); el
+            // reenvío además lleva cuota por usuario en el monolito (política verify-email-resend).
+            "/api/v1/auth/verify-email", "verify-email-ip",
+            "/api/v1/auth/verify-email/resend", "verify-email-resend-ip");
 
     private final ReactiveRedisRateLimiter rateLimiter;
     private final GatewayRateLimitProperties properties;

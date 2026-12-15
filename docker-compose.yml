@@ -94,6 +94,8 @@ services:
       # Base del enlace de recuperacion de contrasena (RF-003). Con el frontend dockerizado
       # el origen es :8081, no el :5173 de Vite.
       FRONTEND_RESET_URL: ${FRONTEND_RESET_URL:-http://localhost:8081/reset-password}
+      # Base del enlace de verificacion de email (M27). Mismo criterio de origen que el reset.
+      FRONTEND_VERIFY_EMAIL_URL: ${FRONTEND_VERIFY_EMAIL_URL:-http://localhost:8081/verify-email}
       # Redis coord (locks). El contenedor vive en infra/redis/docker-compose.redis.yml (red compartida
       # serviya-redis-net). La app tolera Redis caído al arrancar; el lock de @Scheduled llega en Fase 2.
       REDIS_COORD_HOST: ${REDIS_COORD_HOST:-redis-coord}
@@ -101,6 +103,26 @@ services:
       REDIS_COORD_USER: ${REDIS_COORD_USER:-svc-serviya-coord}
       REDIS_COORD_PASSWORD: ${REDIS_COORD_PASSWORD:-}
       REDIS_COORD_SSL: ${REDIS_COORD_SSL:-false}
+      # Redis cache (Fase 6). Instancia separada (allkeys-lfu, sin persistencia). Degrada con CacheErrorHandler si cae.
+      REDIS_CACHE_HOST: ${REDIS_CACHE_HOST:-redis-cache}
+      REDIS_CACHE_PORT: ${REDIS_CACHE_PORT:-6379}
+      REDIS_CACHE_USER: ${REDIS_CACHE_USER:-svc-serviya-cache}
+      REDIS_CACHE_PASSWORD: ${REDIS_CACHE_PASSWORD:-}
+      REDIS_CACHE_SSL: ${REDIS_CACHE_SSL:-false}
+      # M5: backend de almacenamiento de fotos. Default 'local' (disco del contenedor) => sin cambio de
+      # comportamiento. Para externalizar a MinIO: STORAGE_TYPE=s3 + levantar el profile 'minio' (que
+      # aprovisiona el bucket serviya-uploads y el usuario serviya). Estado compartible entre réplicas.
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${MINIO_UPLOADS_BUCKET:-serviya-uploads}
+      S3_ACCESS_KEY: ${MINIO_SERVIYA_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${MINIO_SERVIYA_SECRET_KEY:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
+      # M25 (cutover): Flyway gobierna el esquema (default). En DEV añadimos la location de seeds para que un
+      # volumen limpio se siembre (V2). En prod NO se incluye db/seed. ddl-auto queda en validate (default).
+      FLYWAY_LOCATIONS: ${FLYWAY_LOCATIONS:-classpath:db/migration,classpath:db/seed}
     depends_on:
       mysql:
         condition: service_healthy
@@ -120,7 +142,9 @@ services:
       - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./mysql:/docker-entrypoint-initdb.d
+      # M25 (cutover): el esquema y los seeds ya NO se montan en initdb — los gobierna Flyway desde el
+      # backend (V1 esquema + V2 seeds dev vía FLYWAY_LOCATIONS). MYSQL_DATABASE crea la BD vacía y Flyway
+      # la puebla al arrancar. Los SQL históricos siguen en ./mysql/ como referencia (no se ejecutan).
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       timeout: 5s
@@ -252,7 +276,8 @@ services:
       MYSQL_USER: ${CHAT_DB_USER:-chat}
       MYSQL_PASSWORD: ${CHAT_DB_PASSWORD}
     ports:
-      - "3309:3306"
+      # Puerto host configurable (evita choques con otros MySQL locales); por defecto 3309.
+      - "${CHAT_MYSQL_PORT:-3309}:3306"
     volumes:
       # El esquema lo crea Flyway al arrancar el servicio (backend/chat-service/src/main/resources/db/migration).
       - chat_mysql_data:/var/lib/mysql
@@ -342,6 +367,10 @@ services:
       MINIO_CHAT_ACCESS_KEY: ${MINIO_CHAT_ACCESS_KEY}
       MINIO_CHAT_SECRET_KEY: ${MINIO_CHAT_SECRET_KEY}
       MINIO_BUCKET: ${MINIO_BUCKET:-chat-attachments}
+      # M5: bucket + usuario del MONOLITO (fotos de perfil/servicio). Separado del de chat.
+      MINIO_UPLOADS_BUCKET: ${MINIO_UPLOADS_BUCKET:-serviya-uploads}
+      MINIO_SERVIYA_ACCESS_KEY: ${MINIO_SERVIYA_ACCESS_KEY:-}
+      MINIO_SERVIYA_SECRET_KEY: ${MINIO_SERVIYA_SECRET_KEY:-}
     volumes:
       - ./infra/minio/cors.xml:/config/cors.xml:ro
     entrypoint: ["/bin/sh", "-c"]
@@ -356,6 +385,16 @@ services:
         mc admin policy create local chat-attachments-rw /tmp/chat-policy.json || true
         mc admin policy attach local chat-attachments-rw --user "$$MINIO_CHAT_ACCESS_KEY" || true
         echo "MinIO listo: bucket $$MINIO_BUCKET privado, usuario chat con politica chat-attachments-rw"
+        # --- M5: bucket + usuario del monolito (solo si se definieron las credenciales serviya) ---
+        mc mb --ignore-existing "local/$$MINIO_UPLOADS_BUCKET"
+        mc anonymous set none "local/$$MINIO_UPLOADS_BUCKET"
+        if [ -n "$$MINIO_SERVIYA_ACCESS_KEY" ]; then
+          mc admin user add local "$$MINIO_SERVIYA_ACCESS_KEY" "$$MINIO_SERVIYA_SECRET_KEY" || true
+          printf '%s' "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\",\"s3:DeleteObject\"],\"Resource\":[\"arn:aws:s3:::$$MINIO_UPLOADS_BUCKET/*\"]},{\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],\"Resource\":[\"arn:aws:s3:::$$MINIO_UPLOADS_BUCKET\"]}]}" > /tmp/serviya-policy.json
+          mc admin policy create local serviya-uploads-rw /tmp/serviya-policy.json || true
+          mc admin policy attach local serviya-uploads-rw --user "$$MINIO_SERVIYA_ACCESS_KEY" || true
+          echo "MinIO listo: bucket $$MINIO_UPLOADS_BUCKET privado, usuario serviya con politica serviya-uploads-rw"
+        fi
     networks:
       - redis-net
     restart: "no"
@@ -377,12 +416,52 @@ services:
       # (nunca se versiona la clave).
       - frontend_certs:/etc/nginx/certs
 
+  # --- Observabilidad (Fase 6 auth T6.23 + Fase 5 Redis D-18) ---------------------------------------
+  # Prometheus scrapea /actuator/prometheus de los servicios Java por su puerto de gestión interno (9090)
+  # y redis-exporter:9121 (en serviya-redis-net), y evalúa las reglas de prometheus-alerts.yml. UI :9091.
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: serviya-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./documents/microservicios/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./documents/microservicios/observability/prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9091:9090"   # host 9091 -> Prometheus 9090 (el 9090 interno es el puerto de gestión de los servicios)
+    networks:
+      - default
+      - redis-net
+    restart: unless-stopped
+
+  # Grafana visualiza las métricas; se autoconfigura contra Prometheus (grafana-datasource.yml). UI :3000.
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: serviya-grafana
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - ./documents/microservicios/observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./documents/microservicios/observability/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./documents/microservicios/observability/dashboards:/etc/grafana/provisioning/dashboards/json:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
 volumes:
   mysql_data:
   notifications_mysql_data:
   chat_mysql_data:
   rabbitmq_data:
   minio_data:
+  prometheus_data:
+  grafana_data:
   frontend_certs:
 
 networks:

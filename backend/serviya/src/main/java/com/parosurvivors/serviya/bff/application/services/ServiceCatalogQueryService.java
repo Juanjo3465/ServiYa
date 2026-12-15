@@ -19,6 +19,7 @@ import com.parosurvivors.serviya.services.api.ServiceQueryApi;
 import com.parosurvivors.serviya.services.api.dto.CategorySnapshot;
 import com.parosurvivors.serviya.services.api.dto.ServiceSearchCriteria;
 import com.parosurvivors.serviya.services.api.dto.ServiceSnapshot;
+import com.parosurvivors.serviya.shared.cache.CacheNames;
 import com.parosurvivors.serviya.shared.contract.PageResult;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import java.util.Collection;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -97,6 +99,7 @@ public class ServiceCatalogQueryService {
         return new PageImpl<>(content, pageable, result.totalElements());
     }
 
+    @Cacheable(cacheNames = CacheNames.SERVICE_DETAIL, key = "#serviceId")
     public ServiceDetailView getDetail(Long serviceId) {
         ServiceSnapshot service = serviceQueryApi.findById(serviceId)
                 .filter(snapshot -> snapshot.deletedAt() == null)

@@ -2,6 +2,7 @@ package com.parosurvivors.serviya.admin.infrastructure.dto.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Pattern;
 
 /**
  * Entrada web (Form) de edicion de un usuario por el administrador.
@@ -13,7 +14,7 @@ import jakarta.validation.constraints.Email;
 public record UpdateUserByAdminForm(
         @Email String email,
         String fullName,
-        String phone,
+        @Pattern(regexp = "^$|^\\+?[0-9][0-9\\s()-]{5,18}$", message = "Teléfono inválido") String phone,
         String photoUrl,
         String description) {
 }

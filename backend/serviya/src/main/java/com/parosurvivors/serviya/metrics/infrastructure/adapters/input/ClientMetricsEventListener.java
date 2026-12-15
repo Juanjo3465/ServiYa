@@ -6,6 +6,7 @@ import com.parosurvivors.serviya.shared.events.domain.ClientFeedbackSubmittedEve
 import com.parosurvivors.serviya.shared.events.domain.RequestCreatedEvent;
 import com.parosurvivors.serviya.shared.events.domain.RequestStatusChangedEvent;
 import com.parosurvivors.serviya.shared.events.domain.TagRef;
+import com.parosurvivors.serviya.shared.events.infrastructure.inbox.EventInbox;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -21,32 +22,37 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @RequiredArgsConstructor
 public class ClientMetricsEventListener {
 
+    private static final String CONSUMER = "client-metrics";
+
     private final ClientMetricsServicePort clientMetricsServicePort;
+    private final EventInbox eventInbox;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackSubmitted(ClientFeedbackSubmittedEvent event) {
         int positive = countPositive(event.tags());
         int negative = size(event.tags()) - positive;
-        clientMetricsServicePort.applyClientFeedbackSubmitted(
-                event.clientId(), event.rating(), event.hasComment(), positive, negative);
+        eventInbox.runOnce(CONSUMER, event.eventId(), () -> clientMetricsServicePort.applyClientFeedbackSubmitted(
+                event.clientId(), event.rating(), event.hasComment(), positive, negative));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFeedbackReverted(ClientFeedbackRevertedEvent event) {
         int positive = countPositive(event.tags());
         int negative = size(event.tags()) - positive;
-        clientMetricsServicePort.applyClientFeedbackReverted(
-                event.clientId(), event.rating(), event.hasComment(), positive, negative);
+        eventInbox.runOnce(CONSUMER, event.eventId(), () -> clientMetricsServicePort.applyClientFeedbackReverted(
+                event.clientId(), event.rating(), event.hasComment(), positive, negative));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onRequestStatusChanged(RequestStatusChangedEvent event) {
-        clientMetricsServicePort.applyRequestStatusChanged(event.clientId(), event.newStatus());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> clientMetricsServicePort.applyRequestStatusChanged(event.clientId(), event.newStatus()));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onRequestCreated(RequestCreatedEvent event) {
-        clientMetricsServicePort.incrementRequestsSent(event.clientId());
+        eventInbox.runOnce(CONSUMER, event.eventId(),
+                () -> clientMetricsServicePort.incrementRequestsSent(event.clientId()));
     }
 
     private int countPositive(List<TagRef> tags) {

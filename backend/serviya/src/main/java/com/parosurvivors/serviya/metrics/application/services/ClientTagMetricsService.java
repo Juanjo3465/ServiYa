@@ -6,7 +6,6 @@ import com.parosurvivors.serviya.metrics.domain.ClientTagMetrics;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -25,7 +24,7 @@ public class ClientTagMetricsService implements ClientTagMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void incrementTags(Long clientId, List<Long> tagIds) {
         if (tagIds == null) {
             return;
@@ -45,7 +44,7 @@ public class ClientTagMetricsService implements ClientTagMetricsServicePort {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void decrementTags(Long clientId, List<Long> tagIds) {
         if (tagIds == null) {
             return;

@@ -40,7 +40,15 @@ nor keys (its retry is coordinated with `SKIP LOCKED` in its own DB); it only do
 
 | User | What for | Key pattern | Permissions (summary) |
 |---|---|---|---|
-| `svc-serviya-cache` | The backend: cache | `~cache:serviya:*` | R/W + `SCAN`; `-@dangerous` |
+| `svc-serviya-cache` | The backend monolith: application DTO cache (`platform-stats`, `categories`, `service-feedback-tags`, `client-feedback-tags`, `geocoding`, `offerer-summary`, `service-detail`) | `~cache:serviya:*` | R/W + `SCAN` (`+@connection +ping +get +set +del +unlink +exists +pexpire +pttl +mget +scan`); no `KEYS`, `-@dangerous` |
+
+#### Microservice boundaries for `redis-cache` (F6-25)
+
+Not every microservice needs `redis-cache`; adding a Redis dependency only makes sense when a service owns expensive or high-fanout read-mostly data:
+
+- **`api-gateway`**: **does NOT use `redis-cache`**. Its hot-path reads (`auth:min_iat:*` and `rl:v1:*`) are coordination state that lives exclusively in `redis-coord` (`noeviction`).
+- **`notifications-service`**: **does NOT use `redis-cache`**. Its only static catalog (`notification_channels`: 2 rows) is cached locally in JVM memory (`NotificationChannelService`), keeping zero runtime dependency on `redis-cache`.
+- **`chat-service`**: **does NOT use `redis-cache` today**. It only needs to provision `svc-chat-cache` (`~cache:chat:*`) if future load justifies caching its `user-projection` directory; **never** move single-use WebSocket tickets (`chat:ws-ticket:*`, security/one-time) or online presence/rate-limits out of `redis-coord` / `chat-pubsub` into an LFU-evictable cache.
 
 > The app's `client-name` = `spring.application.name` (to identify the connection in `CLIENT LIST`).
 > During the tests of each phase, review `ACL LOG` and trim permissions to the minimum necessary.

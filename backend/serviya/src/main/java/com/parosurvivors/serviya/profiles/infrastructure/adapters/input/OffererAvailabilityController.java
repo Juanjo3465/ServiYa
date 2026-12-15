@@ -5,7 +5,7 @@ import com.parosurvivors.serviya.profiles.infrastructure.adapters.input.api.Offe
 import com.parosurvivors.serviya.profiles.infrastructure.dto.form.AvailabilitySlotForm;
 import com.parosurvivors.serviya.profiles.infrastructure.dto.response.AvailabilitySlotResponse;
 import com.parosurvivors.serviya.profiles.infrastructure.mappers.OffererAvailabilityWebMapper;
-//import jakarta.validation.Valid;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import java.util.List;
 
@@ -42,7 +43,7 @@ public class OffererAvailabilityController implements OffererAvailabilityApi {
 
     @Override
     @PutMapping
-    public ResponseEntity<Void> setSchedule(@RequestBody List<AvailabilitySlotForm> slots) {
+    public ResponseEntity<Void> setSchedule(@Valid @RequestBody List<@Valid AvailabilitySlotForm> slots) {
         offererAvailabilityService.setSchedule(currentUserId(), mapper.toCommands(slots));
         return ResponseEntity.noContent().build();
     }
@@ -56,6 +57,7 @@ public class OffererAvailabilityController implements OffererAvailabilityApi {
 
     @Override
     @PostMapping("/slots/{id}/activate")
+    @Idempotent
     public ResponseEntity<Void> activateSlot(@PathVariable Long id) {
         offererAvailabilityService.activateSlot(id, currentUserId(), CurrentUser.isAdmin());
         return ResponseEntity.noContent().build();
@@ -63,6 +65,7 @@ public class OffererAvailabilityController implements OffererAvailabilityApi {
 
     @Override
     @PostMapping("/slots/{id}/deactivate")
+    @Idempotent
     public ResponseEntity<Void> deactivateSlot(@PathVariable Long id) {
         offererAvailabilityService.deactivateSlot(id, currentUserId(), CurrentUser.isAdmin());
         return ResponseEntity.noContent().build();

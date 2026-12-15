@@ -9,5 +9,7 @@ public record RescheduleProposalCreatedEvent(
         Long proposalId,
         Long requestId,
         Long offererId,
-        Long clientId) {
+        Long clientId,
+        /** Identidad única de ESTA ocurrencia del evento; clave de idempotencia del inbox de métricas. */
+        String eventId) {
 }

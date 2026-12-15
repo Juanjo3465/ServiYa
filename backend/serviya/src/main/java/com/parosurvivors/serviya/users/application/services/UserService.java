@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.notifications.api.Channel;
 import com.parosurvivors.serviya.notifications.api.NotificationCommand;
 import com.parosurvivors.serviya.notifications.api.NotificationCommandApi;
 import com.parosurvivors.serviya.shared.events.application.ChatEventPublisher;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.users.application.dto.command.ChangeEmailCommand;
@@ -50,6 +51,7 @@ public class UserService implements UserServicePort {
                 .email(email)
                 .passwordHash(passwordEncoder.encode(rawPassword))
                 .banned(false)
+                .emailVerified(false)
                 .createdAt(LocalDateTime.now())
                 .build();
         return userPersistencePort.save(user);
@@ -61,7 +63,7 @@ public class UserService implements UserServicePort {
             .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + command.userId()));
         
         if(!passwordEncoder.matches(command.currentPassword(), user.getPasswordHash())) {
-            throw new IllegalArgumentException("Current password is incorrect");
+            throw new BusinessRuleException("Current password is incorrect");
         }
         user.changePassword(passwordEncoder.encode(command.newPassword()));
         userPersistencePort.update(user);
@@ -99,6 +101,17 @@ public class UserService implements UserServicePort {
         notifyDualChannel(userId, "account_banned", "Tu cuenta fue suspendida",
                 "Tu cuenta en ServiYa fue suspendida. Motivo: " + reason
                         + ". No podrás iniciar sesión mientras dure la suspensión.");
+    }
+
+    @Override
+    public void markEmailVerified(Long userId) {
+        User user = userReadPort.findById(userId)
+            .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+        if (user.isEmailVerified()) {
+            return; // idempotente
+        }
+        user.verifyEmail();
+        userPersistencePort.update(user);
     }
 
     @Override

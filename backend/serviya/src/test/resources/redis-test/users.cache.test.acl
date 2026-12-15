@@ -1,0 +1,2 @@
+user default off
+user svc-serviya-cache on >test-cache-secret ~cache:serviya:* +@connection +ping +get +set +del +unlink +exists +pexpire +pttl +mget +scan

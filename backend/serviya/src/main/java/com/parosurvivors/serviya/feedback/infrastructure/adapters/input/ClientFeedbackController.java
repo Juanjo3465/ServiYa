@@ -7,6 +7,7 @@ import com.parosurvivors.serviya.feedback.infrastructure.dto.form.SubmitClientFe
 import com.parosurvivors.serviya.feedback.infrastructure.dto.response.ClientFeedbackResponse;
 import com.parosurvivors.serviya.feedback.infrastructure.dto.response.ClientFeedbackTagResponse;
 import com.parosurvivors.serviya.feedback.infrastructure.mappers.ClientFeedbackWebMapper;
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -35,6 +36,7 @@ public class ClientFeedbackController implements ClientFeedbackApi {
 
     @Override
     @PostMapping("/api/v1/service-requests/{id}/client-feedback")
+    @Idempotent
     public ResponseEntity<Void> submitClientFeedback(@PathVariable Long id,
                                                      @Valid @RequestBody SubmitClientFeedbackForm form) {
         clientFeedbackService.submitClientFeedback(mapper.toCommand(form, currentUserId(), id));

@@ -85,6 +85,11 @@ public class ServiceRequestReadAdapter implements ServiceRequestReadPort {
     }
 
     @Override
+    public List<ServiceRequest> findAll() {
+        return repository.findAll().stream().map(mapper::toDomain).collect(Collectors.toList());
+    }
+
+    @Override
     public Optional<ServiceRequest> findByPreviousRequestId(Long previousRequestId) {
         return repository.findByPreviousRequestId(previousRequestId).map(mapper::toDomain);
     }

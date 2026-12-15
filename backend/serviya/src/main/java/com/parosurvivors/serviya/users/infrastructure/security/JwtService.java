@@ -37,7 +37,7 @@ public class JwtService implements TokenProviderPort {
     }
 
     @Override
-    public IssuedToken issue(Long userId, List<RoleName> roles) {
+    public IssuedToken issue(Long userId, List<RoleName> roles, boolean emailVerified) {
         Instant now = Instant.now();
         Instant expiration = now.plus(properties.getAccessTtl());
         List<String> roleNames = roles == null ? List.of() : roles.stream().map(Enum::name).toList();
@@ -48,6 +48,7 @@ public class JwtService implements TokenProviderPort {
                 .audience().add(properties.getAudience()).and()
                 .subject(String.valueOf(userId))
                 .claim("roles", roleNames)
+                .claim("email_verified", emailVerified)
                 .id(UUID.randomUUID().toString())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiration))

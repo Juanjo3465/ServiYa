@@ -57,6 +57,11 @@ public class UserReadAdapter implements UserReadPort {
     }
 
     @Override
+    public List<Long> findBannedUserIds() {
+        return repository.findBannedUserIds();
+    }
+
+    @Override
     public Page<UserSummaryItem> searchUsers(SearchUsersQuery query, Integer roleId, Pageable pageable) {
         Map<String, Object> params = new HashMap<>();
         boolean needsProfileJoin = query.fullName() != null && !query.fullName().isBlank();

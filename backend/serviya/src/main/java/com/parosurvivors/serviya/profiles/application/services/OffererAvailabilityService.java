@@ -5,6 +5,7 @@ import com.parosurvivors.serviya.profiles.application.mappers.OffererAvailabilit
 import com.parosurvivors.serviya.profiles.application.ports.input.OffererAvailabilityServicePort;
 import com.parosurvivors.serviya.profiles.application.ports.output.OffererAvailabilityPersistencePort;
 import com.parosurvivors.serviya.profiles.domain.OffererAvailability;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.shared.exceptions.ForbiddenException;
 import lombok.RequiredArgsConstructor;
@@ -108,11 +109,11 @@ public class OffererAvailabilityService implements OffererAvailabilityServicePor
             if (availability.getWeekDay() == null
                     || availability.getWeekDay() < 0
                     || availability.getWeekDay() > 6) {
-                throw new IllegalArgumentException("Invalid weekday");
+                throw new BusinessRuleException("Invalid weekday");
             }
 
             if (!availability.isValidRange()) {
-                throw new IllegalArgumentException("Invalid availability range");
+                throw new BusinessRuleException("Invalid availability range");
             }
         }
     }

@@ -1,10 +1,13 @@
 package com.parosurvivors.serviya.users.infrastructure.dto.form;
 
+import com.parosurvivors.serviya.shared.validation.StrongPassword;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
 import java.math.BigDecimal;
 
 /**
@@ -16,14 +19,14 @@ import java.math.BigDecimal;
 @Schema(description = "Datos de registro de un nuevo usuario (CLIENT u OFFERER)")
 public record RegisterUserForm(
         @NotBlank @Email String email,
-        @NotBlank @Size(min = 8) String password,
+        @NotBlank @StrongPassword String password,
         @NotBlank String fullName,
         // Rol deseado: CLIENT u OFFERER (nunca ADMIN). Va en el body, no en query.
         @NotBlank String role,
-        // TODO datos de perfil (documentacion-BD.docx): tipo/numero de documento, telefono.
+        // M30: formato de documento/teléfono (permisivo: acepta CC/CE/NIT/pasaporte y móviles con separadores).
         @NotBlank String documentType,
-        @NotBlank String documentNumber,
-        String phone,
+        @NotBlank @Pattern(regexp = "^[A-Za-z0-9-]{3,30}$", message = "Número de documento inválido") String documentNumber,
+        @Pattern(regexp = "^$|^\\+?[0-9][0-9\\s()-]{5,18}$", message = "Teléfono inválido") String phone,
         @NotNull Boolean acceptedTerms,
 
         // --- Direccion principal (opcional) ---
@@ -33,6 +36,6 @@ public record RegisterUserForm(
         // una linea de direccion sin coordenadas no es persistible. Si falta alguno, se ignora el bloque.
         @Schema(description = "Direccion (se cifra con AES-256-GCM)") String addressLine,
         String city,
-        BigDecimal latitude,
-        BigDecimal longitude) {
+        @DecimalMin("-90.0") @DecimalMax("90.0") BigDecimal latitude,
+        @DecimalMin("-180.0") @DecimalMax("180.0") BigDecimal longitude) {
 }

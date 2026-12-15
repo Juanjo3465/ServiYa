@@ -101,20 +101,30 @@ class ReactiveRedisRateLimiterTest {
     @Test
     void slidingWindow_failClosed_rejectsOnRedisError() {
         stubScript(Flux.error(new RuntimeException("redis-coord caído")));
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        ReactiveRedisRateLimiter lim = new ReactiveRedisRateLimiter(
+                redis, CircuitBreaker.ofDefaults("test"), meters, true, 200L, 5d);
 
-        // register/reset son CLOSED: ante fallo de Redis se rechaza (abuso/coste).
-        StepVerifier.create(limiter(true).tryConsumeSliding("register-ip", "ip", "1.2.3.4", 5, 3_600_000, false))
+        // register/reset son CLOSED: ante fallo de Redis se rechaza (abuso/coste) y emite result=error_closed.
+        StepVerifier.create(lim.tryConsumeSliding("register-ip", "ip", "1.2.3.4", 5, 3_600_000, false))
                 .assertNext(decision -> assertThat(decision.allowed()).isFalse())
                 .verifyComplete();
+        assertThat(meters.get("gateway.ratelimit.decision")
+                .tag("policy", "register-ip").tag("result", "error_closed").counter().count()).isEqualTo(1.0);
     }
 
     @Test
     void slidingWindow_failOpen_allowsOnRedisError() {
         stubScript(Flux.error(new RuntimeException("redis-coord caído")));
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        ReactiveRedisRateLimiter lim = new ReactiveRedisRateLimiter(
+                redis, CircuitBreaker.ofDefaults("test"), meters, true, 200L, 5d);
 
-        // login es OPEN: ante fallo de Redis se deja pasar (disponibilidad del acceso).
-        StepVerifier.create(limiter(true).tryConsumeSliding("login-ip", "ip", "1.2.3.4", 10, 900_000, true))
+        // login es OPEN: ante fallo de Redis se deja pasar y emite result=error_open.
+        StepVerifier.create(lim.tryConsumeSliding("login-ip", "ip", "1.2.3.4", 10, 900_000, true))
                 .assertNext(decision -> assertThat(decision.allowed()).isTrue())
                 .verifyComplete();
+        assertThat(meters.get("gateway.ratelimit.decision")
+                .tag("policy", "login-ip").tag("result", "error_open").counter().count()).isEqualTo(1.0);
     }
 }

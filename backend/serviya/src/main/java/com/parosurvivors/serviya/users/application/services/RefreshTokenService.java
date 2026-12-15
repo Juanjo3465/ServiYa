@@ -81,7 +81,11 @@ public class RefreshTokenService implements TokenSessionServicePort {
                 .build();
         RefreshToken saved = refreshTokenPort.save(token);
 
-        IssuedToken access = tokenProvider.issue(userId, roles);
+        // M27: el claim email_verified sale del estado actual en BD (no se asume en el login).
+        boolean emailVerified = userReadPort.findById(userId)
+                .map(User::isEmailVerified)
+                .orElse(false);
+        IssuedToken access = tokenProvider.issue(userId, roles, emailVerified);
         return new AuthResult(access.token(), userId, roles, access.expiresAt(),
                 rawRefresh, saved.getExpiresAt());
     }
@@ -126,7 +130,8 @@ public class RefreshTokenService implements TokenSessionServicePort {
             throw new UnauthorizedException("Account is not active");
         }
         List<RoleName> roles = user.getRoles();
-        IssuedToken access = tokenProvider.issue(user.getId(), roles);
+        // M27: relee tambien el estado de verificacion -> un refresh tras verificar ya trae el claim a true.
+        IssuedToken access = tokenProvider.issue(user.getId(), roles, user.isEmailVerified());
         auditService.record(AuditEventType.REFRESH, user.getId());
 
         // Dentro de la gracia (varias pestañas refrescando casi a la vez): reemite solo el access y

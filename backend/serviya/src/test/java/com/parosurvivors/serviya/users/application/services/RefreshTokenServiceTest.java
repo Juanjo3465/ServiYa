@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.users.application.services;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -71,7 +72,7 @@ class RefreshTokenServiceTest {
     @Test
     void startSession_issuesAccessAndRefresh_storingOnlyTheHash() {
         stubSaveAssigningIds();
-        when(tokenProvider.issue(eq(42L), anyList()))
+        when(tokenProvider.issue(eq(42L), anyList(), anyBoolean()))
                 .thenReturn(new IssuedToken("access-jwt", LocalDateTime.now().plusMinutes(15)));
 
         AuthResult result = service.startSession(42L, List.of(RoleName.CLIENT));
@@ -97,7 +98,7 @@ class RefreshTokenServiceTest {
                 .expiresAt(LocalDateTime.now().plusDays(30)).build();
         when(refreshTokenPort.findByTokenHash(anyString())).thenReturn(Optional.of(active));
         when(userReadPort.findById(42L)).thenReturn(Optional.of(activeUser(42L, RoleName.CLIENT)));
-        when(tokenProvider.issue(eq(42L), anyList()))
+        when(tokenProvider.issue(eq(42L), anyList(), anyBoolean()))
                 .thenReturn(new IssuedToken("access-jwt", LocalDateTime.now().plusMinutes(15)));
         when(refreshTokenPort.markReplaced(eq(1L), anyLong())).thenReturn(1);
 
@@ -110,7 +111,7 @@ class RefreshTokenServiceTest {
 
         // Los roles del nuevo access salen de la BD, no del token.
         ArgumentCaptor<List<RoleName>> roles = ArgumentCaptor.forClass(List.class);
-        verify(tokenProvider).issue(eq(42L), roles.capture());
+        verify(tokenProvider).issue(eq(42L), roles.capture(), anyBoolean());
         assertThat(roles.getValue()).containsExactly(RoleName.CLIENT);
     }
 
@@ -122,7 +123,7 @@ class RefreshTokenServiceTest {
                 .expiresAt(LocalDateTime.now().plusDays(30)).build();
         when(refreshTokenPort.findByTokenHash(anyString())).thenReturn(Optional.of(fresh));
         when(userReadPort.findById(42L)).thenReturn(Optional.of(activeUser(42L, RoleName.CLIENT)));
-        when(tokenProvider.issue(eq(42L), anyList()))
+        when(tokenProvider.issue(eq(42L), anyList(), anyBoolean()))
                 .thenReturn(new IssuedToken("access-jwt", LocalDateTime.now().plusMinutes(15)));
 
         AuthResult result = service.refresh("rawA", "ua", null);

@@ -38,15 +38,21 @@
   fuerte entre módulos**: llamadas síncronas, a veces a **puertos de persistencia ajenos**, y
   **transacciones que cruzan módulos**. Clúster duro `profiles↔services↔{metrics,feedback}`. Ese
   acoplamiento es el eje (y el principal obstáculo) del plan de microservicios.
-- **Riesgo #1 — autorización**: el modelo es solo URL-matchers con `anyRequest().permitAll()` por
-  defecto y **cero `@PreAuthorize`**. Hay **IDOR explotables, varios sin autenticar**, en escrituras de
-  `services`, `addresses` y `categories` (§3.1/§4). Es el hallazgo más grave.
-- **Riesgo #2 — concurrencia**: **sin `@Version` en ninguna entidad**; métricas con lost-update;
-  propuestas de reprogramación duplicables por carrera; `@Scheduled` sin lock distribuido (bloquea el
-  escalado horizontal).
+- **Riesgo #1 — autorización** (ACTUALIZADO 2026-12-14): los IDOR de escritura de `services`/`addresses`/
+  `categories` se **cerraron** (B1–B4/B14, parches por endpoint) y el default de `SecurityConfig` pasó de
+  `anyRequest().permitAll()` a **`anyRequest().authenticated()`** con allow-list pública explícita + 
+  `@EnableMethodSecurity` (M1, parcial; ver §6). Queda pendiente la **centralización** de la verificación de
+  propiedad (OwnershipChecker) para no depender de parches por endpoint — resto de M1.
+- **Riesgo #2 — concurrencia** (ACTUALIZADO 2026-11-22): el diagnóstico original (sin `@Version`;
+  lost-update en métricas; propuestas duplicables; `@Scheduled` sin lock) fue **resuelto** por los fixes
+  `fix/B7/B8/B9/B10` (mergeados en `main` **y** `api-gateway`; veredictos en §4.1). **`@Version` está hoy
+  en ~32 entidades** (todas las de dominio mutables). B10 había introducido una regresión CRÍTICA (**B16 /
+  §8**: el dominio no cargaba la versión → `update` con `version = null` → 500 en escrituras), **RESUELTA el
+  2026-11-22** llevando `version` al dominio (29 agregados) con round-trip en los mappers. **493 tests verdes.**
 - **Riesgo #3 — pruebas**: cobertura de **integración casi nula** (1 `@SpringBootTest` de contexto, 1
-  controller probado de ~15); **`feedback` y `metrics` con 0 tests**. Nada detectaría las regresiones de
-  los dos riesgos anteriores (§3.7).
+  controller probado de ~15). **ACTUALIZADO 2026-12-14:** `feedback` y `metrics` **ya NO están en 0**
+  (`feedback` 3 tests, `metrics` 2), y el lost-update de `metrics` (§3.2) **ya tiene cobertura** vía
+  `EventInboxTest` (reintento optimista, M40). La cobertura global sigue delgada (§3.7).
 - **Deuda de documentación**: doc-rot sistémico (docs de diseño y javadocs que describen placeholders
   ya implementados); consolidada y corregida en esta sesión (CLAUDE.md reescrito; este documento es la
   fuente de verdad).
@@ -232,11 +238,11 @@ oferente/admin cableados a API. Ver §3.6 para lo arquitectónico y §4/§5 para
 
 ### 3.1 Seguridad
 
-- **[CRÍTICO] Autorización = solo URL-matchers + `anyRequest().permitAll()`; cero `@PreAuthorize`.**
-  `@PreAuthorize`/`@Secured`/`@EnableMethodSecurity` **no se usan en todo el backend** (verificado).
-  CLAUDE.md afirma lo contrario. Todo endpoint no listado explícitamente en `SecurityConfig` queda
-  **abierto**. La "autorización fina en el servicio" que CLAUDE.md promete **solo se cumple en
-  `requests` y `feedback`**; falta en `services`, `profiles`, `categories`, `notifications`.
+- ~~**[CRÍTICO] Autorización = solo URL-matchers + `anyRequest().permitAll()`; cero `@PreAuthorize`.**~~
+  **MITIGADO (2026-12-14, M1 parcial):** el default es ahora `anyRequest().authenticated()` (todo endpoint
+  no declarado público nace cerrado) y `@EnableMethodSecurity` está activo. Los IDOR concretos (B1–B4/B14)
+  ya se habían cerrado con `requireOwnership` por endpoint. Lo que FALTA es centralizar esa verificación de
+  propiedad (OwnershipChecker) en vez de parches endpoint-a-endpoint — resto de M1 (§6).
 - **[CRÍTICO] IDOR sin autenticar** (caen en `permitAll` y el servicio no verifica dueño):
   - `PATCH /api/v1/services/{id}`, `DELETE /api/v1/services/{id}` (hard delete),
     `POST /api/v1/services/{id}/activate|deactivate`, `PATCH /api/v1/services/{id}/soft-delete`.
@@ -261,16 +267,27 @@ oferente/admin cableados a API. Ver §3.6 para lo arquitectónico y §4/§5 para
 
 ### 3.2 Concurrencia y consistencia
 
-- **[ALTO] Sin `@Version` (bloqueo optimista) en NINGUNA entidad.** Lost-update en métricas y en
-  las transiciones de solicitudes bajo concurrencia.
-- **[ALTO] Métricas con read-modify-write no atómico** (`metrics` §2.3/M6). `registerRating`
-  (media acumulada) es el caso más frágil.
-- **[ALTO] Propuestas de reprogramación PENDING duplicadas por carrera** (`createProposal` sin
-  índice único parcial ni lock pesimista).
-- **[ALTO] `@Scheduled` sin lock distribuido** (requests: 4 tareas; notifications: reintento) →
-  **doble ejecución al escalar a >1 instancia**. Bloquea el escalado horizontal y la migración.
-- **[MEDIO] Eventos in-process sin outbox/idempotencia** → al pasar a broker, riesgo de doble
-  procesamiento (métricas infladas).
+> **ACTUALIZADO 2026-11-22:** los cuatro primeros hallazgos (diagnóstico original) se **resolvieron** con
+> `fix/B7/B8/B9/B10` (mergeados en `main` y `api-gateway`; §4.1). Se conservan tachados abajo con su estado
+> real. El único derivado abierto es la **regresión de `@Version`** que B10 introdujo (**B16 / §8**).
+
+- ~~**[ALTO] Sin `@Version` en NINGUNA entidad.**~~ **RESUELTO (B10)**: `@Version` en ~32 entidades de
+  dominio (faltan solo outbox/auditoría, donde es innecesario). La regresión derivada **B16/§8**
+  (`save(toEntity)` con `version=null` → 500 en los `update`) quedó **RESUELTA el 2026-11-22**.
+- ~~**[ALTO] Métricas con read-modify-write no atómico.**~~ **RESUELTO parcial (B7)**: `@Version` evita la
+  corrupción silenciosa (lanza `OptimisticLockException`); falta *retry*/contador atómico SQL → **M2/M40**.
+- ~~**[ALTO] Propuestas de reprogramación PENDING duplicadas por carrera.**~~ **RESUELTO (B8)**: índice
+  único parcial (columna generada `VIRTUAL`) + `@Version` + retry ante `DataIntegrityViolationException`.
+- ~~**[ALTO] `@Scheduled` sin lock distribuido.**~~ **RESUELTO (B9)**: lock propio sobre `redis-coord`
+  (ShedLock descartado, D-04; §6.6). Ya no bloquea el escalado horizontal.
+- ~~**[MEDIO] Eventos in-process sin outbox/idempotencia** → al pasar a broker, riesgo de doble
+  procesamiento (métricas infladas).~~ **RESUELTO (2026-12-13): inbox de idempotencia.** Tabla
+  `processed_events` con `UNIQUE(consumer, event_id)` + componente `EventInbox.runOnce(consumer, eventId,
+  acción)` (`REQUIRES_NEW`) que envuelve los 9 listeners AFTER_COMMIT de `metrics`; los servicios de
+  métricas pasaron de `REQUIRES_NEW` a `REQUIRED` para unirse a esa transacción (registro en el inbox +
+  escritura de métrica, atómicos). Cada evento de dominio lleva ahora `eventId` (UUID, `DomainEventIds`).
+  El listener de `RoleAssigned` no se tocó: su `initializeMetrics` ya es idempotente (find-or-create).
+  Deja los contadores seguros ante entrega at-least-once cuando estos eventos se muevan al broker.
 
 ### 3.3 Acoplamiento y cohesión (grafo de dependencias)
 
@@ -317,7 +334,8 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
   `AddressService`, `*TagCatalogService`, `RescheduleProposalService` "reads placeholder");
   CLAUDE.md afirma `@PreAuthorize` y `0L` que no existen, y Flyway que no está.
 - **[BAJO] Código muerto**: `FeedbackFlow`, `FeedbackFlowPort` (y revisar `FeedbackParts`).
-- **[BAJO] Almacenamiento en disco local** de fotos (profiles + services) → estado no compartible.
+- ~~**[BAJO] Almacenamiento en disco local** de fotos (profiles + services) → estado no compartible.~~
+  **RESUELTO (M5, 2026-12-14):** `FileStoragePort` + adaptador S3/MinIO (opt-in `STORAGE_TYPE=s3`), smoke en vivo verde.
 - **[BAJO] Limpieza**: imports duplicados/muertos (`MarketplaceService`, `ServiceController`,
   `AddressService`), logging de depuración (`OffererAvailabilityService`), `@Valid` comentado,
   excepciones `IllegalArgumentException` donde corresponde 422/404.
@@ -355,16 +373,22 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
   117 `@Mock`). La integración está **prácticamente ausente**: **1 solo `@SpringBootTest`** (solo carga
   de contexto, `ServiyaApplicationTests`) y **1 solo `@WebMvcTest`** (`AccountControllerIntegrationTest`);
   un único archivo usa `MockMvc` → **solo 1 de ~15 controllers probado**.
-- **[ALTO] Módulos con CERO tests: `feedback` (0) y `metrics` (0).** `metrics` es, además, donde vive
-  el lost-update (§3.2) → **el bug de concurrencia no tiene ningún test que lo detecte**.
+- **[ALTO → PARCIAL] Cobertura creciente en `feedback` y `metrics`.** **ACTUALIZADO 2026-12-14:** ya NO es
+  "0 tests" (`feedback` 3: `FeedbackApiFacadeTest`, `ClientFeedbackServiceTest`, `ServiceFeedbackServiceTest`;
+  `metrics` 2: `MetricsApiFacadeTest`, `ClientMetricsServiceTest`). El lost-update de `metrics` (§3.2) **ya
+  tiene cobertura**: `EventInboxTest` verifica el reintento ante `OptimisticLockingFailureException` (M40).
+  Falta aún profundizar los otros 5 servicios de métricas y los adaptadores de persistencia (0 `@DataJpaTest`).
 - **Sin tests de persistencia reales** (0 `@DataJpaTest`; los "adapter tests" mockean el repositorio)
   → nada valida mappers/queries contra una BD real.
-- **Sin tests de autorización/endpoint** → los IDOR (B1–B4) y el `permitAll` por defecto no están
-  cubiertos: ninguna prueba fallaría ante esas regresiones de seguridad.
-- **Sin tests de concurrencia** → B7 (lost-update) y B8 (propuestas duplicadas) no se reproducen.
+- **Tests de autorización/endpoint** (ACTUALIZADO 2026-12-14): existe `SecurityAuthorizationTest`
+  (@SpringBootTest+MockMvc+spring-security-test) que fija el default `authenticated()` y la allow-list
+  pública (fallaría si se volviera a `permitAll()` por defecto o se abriera un endpoint sensible). Falta
+  aún cubrir la verificación de PROPIEDAD por servicio (owner-vs-otro) con tokens de distinto userId.
+- **Sin tests de concurrencia** → ~~B7 (lost-update)~~ cubierto por `EventInboxTest` (2026-12-14); B8
+  (propuestas duplicadas) aún no se reproduce.
 - **Sin tooling de cobertura** (no jacoco) ni fase de integración separada (no failsafe) en `pom.xml`.
 - **Reparto por módulo**: users 8, services 9, requests 6, reports 3, profiles 2, notifications 2,
-  shared 2, admin 1, **feedback 0, metrics 0**. (requests y services son los mejor cubiertos; el resto,
+  shared 2, admin 1, **feedback 3, metrics 2** (ACTUALIZADO 2026-12-14; antes 0 y 0; + `EventInboxTest` en shared/events). (requests y services son los mejor cubiertos; el resto,
   parcial o nulo.)
 
 ---
@@ -375,6 +399,10 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
 > `main`). Auditados **uno por uno** (código real verificado en el árbol mergeado, no solo los docs de
 > `documents/fixes/`) + smoke test e2e. Veredicto por fix y salvedades en **§4.1**. La tabla se conserva
 > como referencia histórica del problema original.
+>
+> **⚠️ ACTUALIZADO 2026-11-22:** las 14 ramas `fix/*` están mergeadas en `main` **y** `api-gateway`
+> (verificado por `merge-base`). **B16** (abajo), la **regresión de `@Version`** que el fix B10 introdujo,
+> se detectó y **RESOLVIÓ el 2026-11-22** (ver §8). **B1–B16 cerrados.**
 |---|-----|--------|-----|-------|
 | B1 | CRÍTICO | services | Escrituras IDOR sin autenticar (update/delete/activate/deactivate/soft-delete) | `ServiceController` + `SecurityConfig` + `MarketplaceService` (sin check de dueño) |
 | B2 | CRÍTICO | profiles | IDOR sin autenticar en `PATCH/DELETE /addresses/{id}` | `AddressController` + `SecurityConfig` |
@@ -391,6 +419,7 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
 | B13 | MEDIO | reports/admin | Listados cargan tabla completa y paginan en memoria | `ReportService.getReports`, `AdminService.searchFeedback` |
 | B14 | BAJO | notifications | IDOR leve en `markAsRead` | `NotificationController` |
 | B15 | BAJO | security | Roles del JWT no se revalidan por request | `JwtAuthenticationFilter` |
+| **B16** | **CRÍTICO (RESUELTO 2026-11-22)** | global | **Regresión de B10:** `update` hacía `save(toEntity(dominio))` con `version=null` → 500 "detached entity … uninitialized version". **Fix (opción a):** `version` llevado al dominio (29 agregados) + round-trip en mappers; `CategoryPersistenceAdapter` (manual) copia `version`. 493 tests verdes + 2 de regresión | Dominios `*` + `*PersistenceMapper` (auto-map) + `CategoryPersistenceAdapter`. Ver §8 |
 
 **Frontend:**
 
@@ -399,7 +428,7 @@ escrituras multi-módulo en una sola `@Transactional` (válido con una BD, no co
 | F1 | ALTO | routing | Sin route guards: toda ruta protegida se renderiza sin sesión/rol | `app/routes.jsx` |
 | F2 | MEDIO | api | Sin interceptor de 401 (no hay logout+redirect centralizado) | `shared/api.js` `request()` |
 | F3 | MEDIO | admin | `AdminServicesPage`: filtro de categoría por input numérico (no dropdown); IDs crudos en vez de nombres (`AdminFeedbackPage`/`AdminServicesPage`) | páginas admin |
-| F4 | BAJO | routing | `RequestServicePage` = maqueta 100% (0 llamadas API) en ruta muerta `/request-service` | `RequestServicePage`, `routes.jsx:37` |
+| F4 | BAJO | requests | `RequestServicePage` (wizard de 4 pasos para contratar un servicio; `/request-service/:serviceId`, guard `['CLIENT']`): **ACTUALIZADO 2026-11-23**, ya NO es maqueta (hace `createRequest` + carga servicio/disponibilidad/direcciones), pero **sigue SIN enlazar** desde la UI (ningún `navigate` la alcanza) **y con payload ROTO** (manda `scheduledAt`; `CreateServiceRequestForm` espera `scheduledDate` `@NotNull` → 400). **Redundante**: `ServiceDetailPage` ya crea la solicitud inline y **correctamente** (`scheduledDate`). **RESUELTO 2026-11-23: BORRADA** (página + ruta + export del barrel + import en `routes.jsx`); la función la cubre `ServiceDetailPage`. Build verde; 3 `no-unused-vars` menos | ~~`RequestServicePage`~~ (eliminado) |
 | F5 | BAJO | ux | Sin error boundaries / `errorElement` → error de render = app en blanco | `app/routes.jsx`, `App.jsx` |
 
 > Nota: F1 agrava los IDOR del backend (§3.1) solo en lectura de UI; las escrituras IDOR son del
@@ -487,10 +516,26 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 
 ### 6.1 Fundacionales (habilitan todo lo demás)
 
-- **M1 — Capa de autorización centralizada.** Activar `@EnableMethodSecurity` + `@PreAuthorize` para
-  el gate de rol y un patrón uniforme de verificación de propiedad en el servicio (un
-  `OwnershipChecker`/política). Elimina de raíz la clase de bugs IDOR (B1–B4, B14) en vez de parchear
-  endpoint por endpoint. Cambiar el default a `authenticated()` y declarar lo público explícitamente.
+- **M1 — Capa de autorización centralizada.** **PARCIAL — default cerrado HECHO (2026-12-14):**
+  `SecurityConfig` pasó de `anyRequest().permitAll()` a **`anyRequest().authenticated()`** con allow-list
+  explícita de SOLO las lecturas públicas (catálogo de servicios, perfil/reputación del oferente, categorías,
+  catálogos de tags, platform/stats, auth, swagger, jwks). La reputación del CLIENTE queda autenticada
+  (solo relevante en flujos con sesión). Ahora ningún endpoint queda abierto "por
+  olvido" y los nuevos nacen cerrados. Se añadió `@EnableMethodSecurity` (hook para `@PreAuthorize`, inerte
+  hasta usarse). Cubierto por `SecurityAuthorizationTest` (@SpringBootTest+MockMvc+spring-security-test):
+  anónimo→401 en protegidos (incl. `GET /service-requests/{id}`, que antes caía en permitAll), público
+  alcanzable, y con JWT el gate pasa. En esta rama (`api-gateway`) el gate de ROL vive en el gateway (decisión
+  #8), así que `@PreAuthorize` de rol en el monolito no aplica. **RESTO DE M1 (`OwnershipChecker` uniforme) —
+  POCO RECOMENDABLE / NO HACER por ahora (decisión 2026-12-14):** los chequeos de propiedad/participación **ya
+  existen y funcionan** (`requireOwnership`/`requireParticipant`/`isParticipant` + comparaciones inline con
+  `ForbiddenException` en requests/feedback/profiles/reports); los IDOR de B1–B4/B14 están cerrados y el default
+  ya es `authenticated()` → **no hay hueco de seguridad que justifique el refactor**. Además, la parte difícil
+  (cargar el agregado y conocer su campo *dueño*) **debe quedarse en cada servicio**: centralizarla en `shared`
+  rompería el layering hexagonal; lo único centralizable sin violar capas es la comparación numérica, que es lo
+  trivial. Riesgo = churn en ~8–10 servicios sensibles por valor marginal bajo. **Si algún día se hace**, que
+  sea la forma mínima: extraer `requireOwner`/`requireParticipant` a un util pequeño en `shared/security` con
+  tests y reemplazar las copias idénticas — **sin** mover la carga del recurso. Prioridad: baja; mejor invertir
+  en capacidades nuevas.
 - **M2 — Bloqueo optimista (`@Version`) + contadores atómicos.** `@Version` en todas las entidades;
   para métricas, `UPDATE … SET x = x + ?` atómico (o reproyección) en vez de read-modify-write.
   Resuelve B7, B8, B10.
@@ -502,19 +547,86 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   escalar a >1 instancia. Resuelve B9.
 - **M5 — ⚙️ Almacenamiento de objetos externo** (S3/MinIO) detrás de un puerto `FileStoragePort`,
   en vez de disco local. Prerrequisito para réplicas/contenedores efímeros.
+  **✅ RESUELTO (2026-12-14).** Puerto `shared/storage/application/FileStoragePort` con dos adaptadores
+  seleccionados por `app.storage.type` (`@ConditionalOnProperty`): `LocalDiskFileStorageAdapter` (default
+  `local`, mismo comportamiento y URLs `/uploads/...`, + guard de path-traversal) y `S3FileStorageAdapter`
+  (`s3`, AWS SDK v2 `software.amazon.awssdk:s3` v2.31.6, endpoint-override + path-style → compatible MinIO;
+  devuelve `<public-url>/<key>`). `UserProfilePhotoStorageService` y `ServicePhotoStorageService` ya **no**
+  tocan el disco — delegan en el puerto, conservando validación + convención de clave
+  (`profiles|services/<id>/<uuid>.<ext>`). Config `app.storage.*` parametrizada (`STORAGE_TYPE`, `S3_*`),
+  default `local` → runtime intacto. `docker-compose.yml`: env S3 opt-in en `backend` + `minio-init`
+  aprovisiona bucket `serviya-uploads` + usuario `serviya` (política rw) cuando se define
+  `MINIO_SERVIYA_ACCESS_KEY`. Verificado: `LocalDiskFileStorageAdapterTest` (3), `ServicePhotoStorageServiceTest`
+  (8, integración vía puerto), context-load + ArchUnit verdes, y **smoke en vivo** `S3FileStorageAdapterIT`
+  (gated por `-Dstorage.s3.it=true`) contra MinIO real: store → head/get (contenido+tamaño) → delete, **verde**.
+  Estado compartible entre réplicas/contenedores efímeros. (Quedó fuera de scope servir las URLs S3 tras CDN;
+  hoy `public-url`=endpoint/bucket.)
 - **M6 — Gestión de secretos sin defaults**: fail-fast si falta `JWT_SECRET`/`ENCRYPTION_KEY` en
   prod; perfiles Spring (`dev`/`prod`) que separen config de desarrollo (stacktraces, DEBUG, CORS).
+  - **Higiene de secretos — HECHO (2026-12-14):** (1) `.env.example` completo y con **solo placeholders**
+    (`dev`/`…-change-me-…`/vacíos) — se añadió `CHAT_MYSQL_PORT`; (2) **auditoría**: `.env` y el ACL
+    renderizado `infra/redis/acl/users.coord.acl` están **gitignored**, y ningún valor real de secreto
+    (`JWT_SECRET`, `ENCRYPTION_KEY`, `*_PASSWORD`, `NOTIFICATIONS_PAYLOAD_KEY`, …) aparece en archivos
+    versionados (lo único que coincidía era el placeholder `change-me`); (3) **generador** de secretos de
+    dev fuertes `infra/gen-dev-secrets.sh` (24 claves `openssl rand -hex 32` + par JWT EC P-256), que
+    satisface el guard B6 (≥32 chars, sin `dev-`/`change-me`/`default`/`example`). *Nota:* `ENCRYPTION_KEY`,
+    `JWT_SECRET` y `NOTIFICATIONS_*_KEY` son **passphrases** (la app deriva la clave AES-256 por SHA-256),
+    no claves base64 — por eso un string aleatorio fuerte basta.
+  - **Follow-ups cerrados (2026-12-14):** (1) se eliminó del `.env` la var muerta `JWT_EXPIRATION_MS`
+    (la app lee `JWT_ACCESS_TTL`, default 15m — la obsoleta se ignoraba); (2) se **rotaron todas las
+    contraseñas de redis-coord** (antes placeholders `change-me`) a valores fuertes, se re-renderizó el
+    ACL y se recrearon redis-coord + los 4 servicios — validado: los 6 usuarios ACL autentican y los 4
+    targets de Prometheus siguen `up`. **Gotcha documentado y corregido en el gen script:**
+    `REDIS_COORD_PASSWORD` (con el que conecta el backend) DEBE ser idéntica a
+    `REDIS_SVC_SERVIYA_COORD_PASSWORD` (hash del usuario `svc-serviya-coord` en el ACL); (3) el 3.º
+    (mensajes de chat = 0) NO es cleanup: era el síntoma de **CHAT-1** (ver arriba), ya RESUELTO: el
+    monolito declara los exchanges `serviya.requests`/`serviya.users`, publica y hace backfill inicial.
+  - **Gestor de secretos de PROD (D-14 / Fase 7) — PENDIENTE (plan):** `.env` plano vale solo para dev
+    local. Para prod, externalizar a un gestor y **no** montar secretos como variables de entorno planas.
+    Opción recomendada por coste/encaje: **(a) Docker/Swarm/K8s secrets** (archivos en `/run/secrets`,
+    leídos por Spring con `spring.config.import=optional:file:/run/secrets/…` o `CONFIG_TREE`) si el
+    despliegue es contenedores; **(b) SOPS + age/GPG** para cifrar los `.env`/YAML **en el repo** si se
+    quiere GitOps; **(c) gestor de nube** (AWS Secrets Manager / GCP Secret Manager / Vault) para rotación
+    y auditoría. En los tres, `render-acl.sh` y `gen-dev-secrets.sh` siguen sirviendo para dev; en prod las
+    passphrases/llaves vienen del gestor. **Regla:** al extraer `identity-service` (Fase 8A), su
+    `JWT_PRIVATE_KEY` (único que firma) debe vivir en el gestor, no en `.env`.
 - **M25 — ⚙️ Herramienta de migraciones (Flyway).** Reemplazar `create_database.sql` (solo volumen
   limpio) + `ddl-auto: update` por **Flyway** con `ddl-auto: validate`: `V1__baseline.sql` derivado del
   SQL actual y cambios futuros como migraciones versionadas (`V2__`, …). Recomendado **Flyway** sobre
   Liquibase (el equipo ya escribe SQL, MySQL, modelo simple). En microservicios, **cada servicio** versiona
   su propio esquema con sus migraciones. Da esquema reproducible entre entornos y migraciones de datos
   seguras; prerrequisito de la BD-por-servicio.
+  **PARCIAL (2026-12-14):** Flyway cableado en el monolito — deps `flyway-core`+`flyway-mysql` (versión del
+  BOM) y `src/main/resources/db/migration/V1__baseline.sql` (36 tablas) **generado del esquema real de la
+  MySQL viva** (`mysqldump --no-data`, limpiando GTID/LOG_BIN/`DROP`/contadores `AUTO_INCREMENT`) — no del
+  `create_database.sql`, para que refleje lo que las entidades esperan (incl. columnas `version` de B10 que
+  solo creaba `ddl-auto:update`). Config: `ddl-auto: ${DDL_AUTO:update}` y `flyway.enabled:
+  ${FLYWAY_ENABLED:false}` + `baseline-on-migrate`. **Default = runtime intacto** (dev sigue con initdb +
+  `update`); activación prod: `FLYWAY_ENABLED=true DDL_AUTO=validate`. Verificado: V1 **aplica limpio en
+  MySQL 8.4** (schema desechable → 36 tablas, orden de FKs OK), compile + context-load (Flyway off en H2) +
+  ArchUnit verdes. **VERIFICADO (end-to-end, 2026-12-14):** además del replay limpio de V1, un
+  `SchemaValidationIT` (`@DataJpaTest` + `ddl-auto=validate`, gated `-Dschema.validate.it=true`) apuntado a un
+  schema desechable **construido por V1** cargó el contexto en verde → **todas las entidades pasan `validate`
+  contra el esquema que produce la baseline**. Es la garantía de volumen limpio (fresh volume + Flyway V1 +
+  validate arranca sin tocar nada). Con esto **B10** (columnas `version` fuera del SQL base) queda capturado en V1.
+  **✅ CUTOVER HECHO (2026-12-14):** Flyway es ahora el **default** (`flyway.enabled=${FLYWAY_ENABLED:true}`,
+  `ddl-auto=${DDL_AUTO:validate}`); el esquema lo crea V1 (location `db/migration`) y los **seeds de dev**
+  pasaron a `V2__dev_seed.sql` (location `db/seed`, concatenación de `mysql/02..10`), aplicados solo si
+  `FLYWAY_LOCATIONS` incluye `classpath:db/seed` (el `docker-compose.yml` lo hace; prod NO). `docker-compose.yml`:
+  **se retiró el mount `./mysql:/docker-entrypoint-initdb.d`** → el doble mecanismo (initdb + `ddl-auto:update`)
+  queda eliminado; MySQL crea la BD vacía y Flyway la gobierna. Los 2 `@SpringBootTest` sobre H2 llevan
+  `spring.flyway.enabled=false`. Verificado: suite H2 verde con los defaults flipeados (28 tests), y la cadena
+  **V1+V2 en MySQL 8.4 real** sobre schema desechable vacío → 36 tablas + seeds (users=20, services=25,
+  requests=11). **CAVEAT operativo:** migrar un **volumen YA sembrado** choca (Flyway intentaría re-aplicar V2);
+  el cutover asume **volumen limpio** → hacer el reseed habitual una vez (`docker compose down` + borrar el
+  volumen `mysql_data` + `up`), ver [[dev-prod-ops-gotchas]]. Falta solo un `docker compose up --build` real
+  desde cero como confirmación de humo (la cadena Flyway equivalente ya está verde).
 - **M24 — ⚙️ Estrategia de pruebas (red de seguridad de la migración).** Prerrequisito real del
   estrangulamiento: sin tests que fijen el comportamiento, refactorizar fronteras y partir servicios es
   a ciegas. Incluye: **(a)** tests de **integración con Testcontainers** (MySQL real) por módulo/flujo;
   **(b)** tests de **controlador + seguridad** (`@WebMvcTest` + `spring-security-test`/`@WithMockUser`)
-  que cubran autorización e IDOR (B1–B4); **(c)** cubrir **`feedback` y `metrics`** (hoy en 0), con
+  que cubran autorización e IDOR (B1–B4); **(c)** profundizar **`feedback` y `metrics`** (ACTUALIZADO
+  2026-12-14: ya NO en 0 — feedback 3 / metrics 1; falta cobertura de servicios/listeners), con
   **tests de concurrencia** para el lost-update (B7) y las propuestas duplicadas (B8); **(d) jacoco**
   + umbral de cobertura y **failsafe** (fase de integración separada); **(e)** al partir, **contract
   tests** (Spring Cloud Contract / Pact) entre el API gateway y cada servicio, y sobre los esquemas de
@@ -577,23 +689,152 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   diferido (§3.1/B15) y es el modelo de auth natural para el API gateway.
 - **M27 — Verificación de email en el registro** (hoy cualquier correo registra) + **política de
   fortaleza de contraseña** (hoy solo ≥8).
+  **✅ RESUELTO (2026-12-14):** modelo **suave + bloqueo de acciones** (decisión del usuario): el usuario
+  sin verificar inicia sesión y usa la app, pero se le **bloquean las acciones sensibles** hasta verificar.
+  - *Política de contraseña*: constraint Bean Validation `@StrongPassword` + `StrongPasswordValidator`
+    (kernel `shared/validation`), configurable por `serviya.security.password.*` (defaults: min 8,
+    minúscula + mayúscula + dígito; carácter especial opcional/apagado). Reemplaza `@Size(min=8)` en
+    `RegisterUserForm`, `ChangePasswordForm`, `ConfirmPasswordResetForm` y `CreateUserByAdminForm`. El
+    mensaje enumera solo los requisitos que fallan. El validador se autoinyecta la config vía `@Value`
+    (la fábrica de validadores de Spring lo gestiona; en slices resuelve los defaults).
+  - *Verificación de email*: columna `users.email_verified` (dominio `User.emailVerified` +
+    `verifyEmail()`/`isEmailVerified()`; `changeEmail()` la vuelve a poner `false`). Infra de token
+    espejo del reset de contraseña: `EmailVerificationToken` + `EmailVerificationService` (SHA-256 hex,
+    `SecureRandom` 256-bit, un solo uso, TTL `serviya.email-verification.token-ttl-minutes:1440`,
+    limpieza `@Scheduled` + `DistributedLock sched:email-verification-cleanup`), `VerifyLinkPort`
+    (`serviya.frontend.verify-email-url`). El registro crea la cuenta, envía bienvenida y encola el correo
+    de verificación (solo EMAIL, enlace en `protectedData` — nunca toca la tabla `notifications`); el
+    usuario queda logueado igual (modelo suave). Cuentas creadas por admin salen auto-verificadas.
+  - *Endpoints* (`AuthController`, públicos bajo `/auth/**`): `POST /auth/verify-email` (token en body,
+    204/409) y `POST /auth/verify-email/resend` (autenticado, `CurrentUser.id()`, 202; no-op si ya está
+    verificado).
+  - *Gate de acciones* (sin acoplar módulos, respeta la regla de módulos hoja de ArchUnit): el estado
+    viaja como **claim `email_verified` del JWT** (`JwtService.issue` lo emite; `TokenProviderPort.issue`
+    ganó el parámetro; `RefreshTokenService`/`UserAuthenticationService` lo releen de BD en cada emisión,
+    así un refresh tras verificar ya trae el claim a `true`). Anotación transversal `@RequiresVerifiedEmail`
+    (kernel `shared/security`) + `VerifiedEmailInterceptor` (lee `CurrentUser.isEmailVerified()`; registrado
+    en `StaticResourceConfig` **antes** de idempotencia). Si el correo no está verificado lanza
+    `EmailNotVerifiedException` → **403** con código propio `EMAIL_NOT_VERIFIED` (distinto de `FORBIDDEN`
+    genérico, para que el frontend muestre "verifica tu correo"). Anotados: crear servicio, crear solicitud,
+    adquirir rol OFFERER/CLIENT.
+  - *Migración* `V4__email_verification.sql` (columna `email_verified` DEFAULT 1 para no romper cuentas
+    pre-existentes/seed; la app siempre fija el valor explícito; tabla `email_verification_tokens`).
+  - *Verificado*: unit `EmailVerificationServiceTest` (9) + `StrongPasswordValidatorTest` (8); tests de
+    emisión de token adaptados (`JwtServiceTest` + claim, `RefreshTokenServiceTest`,
+    `UserAuthenticationServiceTest` con envío de verificación en register, `AccountControllerIntegrationTest`);
+    `SchemaValidationIT` con V1+V3+V4 contra MySQL real (`validate` verde); ArchUnit (9).
+  - *Deudas menores (cerradas 2026-12-14)*: (a) rate-limit del reenvío — política
+    `verify-email-resend` (cap 3/60m, CLOSED) + `@RateLimit` en `/auth/verify-email/resend` (por usuario);
+    (b) frontend — `VerifyEmailPage` (`/verify-email`) + `authApi.verifyEmail/resendVerificationEmail` +
+    ruta (confirma con `?token=` al abrir; sin token permite reenviar).
+  - *Consistencia cross-servicio (auditoría 2026-12-14)*: al ser M27 un cambio de contrato de auth, se
+    revisaron los 5 servicios. **Gaps reales arreglados en el gateway**: (1) `POST /auth/verify-email` es
+    público (enlace del correo) pero no estaba en el allowlist `permitAll` de `GatewaySecurityConfig` →
+    habría devuelto 401; añadido (el `resend` queda autenticado vía `anyExchange()`, correcto). (2) El
+    mapa exacto de `AuthRateLimitWebFilter` no cubría los nuevos paths; añadidas políticas por IP
+    `verify-email-ip` (20/15m) y `verify-email-resend-ip` (10/60m) + test de regresión. El claim
+    `email_verified` es **aditivo** al JWT: los decoders lo ignoran y el gate de acción vive en el monolito,
+    así que no rompe el contrato JWKS ni requiere cambios en el resto de servicios. **Pendiente futuro**:
+    cuando `identity-service` (hoy stub, sin entidades) asuma la emisión de tokens, deberá emitir el claim
+    `email_verified` y portar `@StrongPassword` + la verificación de correo.
 - **M28 — Audit log transversal** de acciones sensibles/admin (hoy solo existe `report_actions`).
 - **M29 — MFA para admins** + bloqueo progresivo en login (complementa el rate limiting).
 - **M30 — Validación consistente**: activar `@Valid` donde falta (slots), validar formatos
   (teléfono/documento/precio/coordenadas), y reglas de negocio como **422** (no `IllegalArgumentException`
   →500).
+  **✅ RESUELTO (2026-12-14):**
+  - **`@Valid` en listas:** `OffererAvailabilityController.setSchedule` ahora recibe
+    `@Valid @RequestBody List<@Valid AvailabilitySlotForm>` (el `@Valid` a nivel de elemento garantiza la
+    cascada a cada franja, no solo al contenedor). Antes el `import jakarta.validation.Valid` estaba
+    comentado y los elementos no se validaban.
+  - **Formatos (Bean Validation en los Forms):** coordenadas con rango geográfico
+    (`@DecimalMin/@DecimalMax`: lat [-90,90], lng [-180,180]) en `CreateAddressForm`, `UpdateAddressForm`
+    y `RegisterUserForm`; teléfono `@Pattern` (permisivo, acepta móviles con separadores) en
+    `RegisterUserForm`, `UpdateProfileForm`, `CreateUserByAdminForm`, `UpdateUserByAdminForm`; documento
+    `@Pattern` (`[A-Za-z0-9-]{3,30}`) en `RegisterUserForm` y `CreateUserByAdminForm`; `weekDay`
+    `@Min(0) @Max(6)` en `AvailabilitySlotForm`, `CreateServiceAvailabilityForm` y
+    `UpdateServiceAvailabilityForm`. (El precio ya estaba validado con `@DecimalMin/@DecimalMax` en
+    `CreateServiceForm`/`UpdateServiceForm`.) Patrones deliberadamente permisivos para no rechazar los
+    datos reales observados (p. ej. móviles de 10 dígitos).
+  - **Bug latente corregido:** `UpdateServiceAvailabilityForm` usaba `@Size(min=0,max=6)` sobre un `byte`,
+    inválido en Bean Validation (`UnexpectedTypeException` en tiempo de validación) → cambiado a
+    `@Min(0) @Max(6)`.
+  - **Reglas de negocio → 422, nunca 500:** `GlobalExceptionHandler` mapea `BusinessRuleException`→**422**
+    (`BUSINESS_RULE`) y añade una **red de seguridad** `IllegalArgumentException`→**400**
+    (`INVALID_ARGUMENT`) para argumentos que escapen de capas internas. Se convirtieron a excepciones de
+    dominio los `throw new IllegalArgumentException` que representaban reglas de negocio o recursos no
+    encontrados en `ServiceAvailabilityService`, `OffererAvailabilityService`, `ServicePhotoStorageService`,
+    `UserProfilePhotoStorageService`, `ServiceAvailability` (dominio), `UserService` (contraseña actual
+    incorrecta) y `ServiceController`. Los `IllegalArgumentException` de guardas nulas / enum desconocido /
+    almacenamiento se dejan como están: la red de seguridad los convierte en 400.
+  - **Tests:** actualizados los que asertaban `IllegalArgumentException` en rutas convertidas
+    (`ServiceAvailabilityServiceTest`, `ServiceAvailabilityTest`, `ServicePhotoStorageServiceTest`,
+    `UserServiceTest`) a `BusinessRuleException`/`ResourceNotFoundException`; `ErrorResponseContractTest`
+    gana dos casos de contrato 4.4 (422 `BUSINESS_RULE`, 400 `INVALID_ARGUMENT`).
+  - **Alineación cross-servicio (verificada 2026-12-14):** el cuerpo de error 4.4 y los códigos ya son
+    comunes a monolito, gateway y notif (ver M42); el chat diverge con namespace `CHAT_*`/RFC 9457
+    (variante aceptada, M42). 422 ya estaba en el catálogo de estados del diseño
+    (`estructura-endpoints.md`: 422 regla de negocio). Veredicto de transversalidad de M30 por servicio:
+    - **serviya**: ✅ completo (422 regla / 400 validación + red de seguridad `IllegalArgumentException`→400
+      + formatos en Forms).
+    - **notifications-service**: ✅ consistente — su `GlobalExceptionHandler` ya mapea
+      `IllegalArgumentException`→400 `BAD_REQUEST` (filtro inválido, no 500); no usa `@Valid` (único POST es
+      `/{id}/read`, sin cuerpo); es consumidor sin reglas de negocio → 422 N/A.
+    - **api-gateway**: ✅ N/A — sólo emite errores de auth/rate-limit (`TOKEN_*`, `FORBIDDEN`,
+      `RATE_LIMITED`); no valida cuerpos de negocio (los pasa del downstream).
+    - **chat-service**: ⚠️ parcial — valida **a mano** (0 `@Valid`/constraints Jakarta en `main`), así que
+      **no** hay riesgo de 500 por `MethodArgumentNotValidException` (su handler sí cubre
+      `HttpMessageNotReadable`/`TypeMismatch`/`MissingParam`→400). PERO su `ProblemResponses.statusFor`
+      **no tiene 422**: las reglas de negocio caen al `default`→**400**; sólo distingue 403/404/409/429/503.
+      Divergencia semántica real respecto a la convención 422 de M30, pero es el contrato documentado de
+      otro equipo (RFC 9457 §8.1) → **coordinación, no edición unilateral** (ver ajuste blando en M42).
+    - **identity-service**: stub (sin API ni handler) → N/A; diferido a cuando emita tokens.
 - **M31 — Idempotency keys** en POST de estado (aceptar/crear): elimina la clase "doble submit",
   incluida la carrera de propuestas (B8) a nivel de API.
+  **✅ RESUELTO (2026-12-14):** mecanismo opt-in por cabecera `Idempotency-Key` sobre endpoints POST
+  anotados con `@Idempotent` (kernel `shared/idempotency`). Flujo: `IdempotencyInterceptor` (sobre
+  `/api/v1/**`, tras el de rate-limit) reclama la clave por `(userId, scope, key)` vía
+  `IdempotencyService` → `IdempotencyStoreAdapter` (INSERT `status=IN_PROGRESS` en tabla
+  `idempotency_keys`, `@Transactional(REQUIRES_NEW)` + `saveAndFlush`; la violación de UNIQUE se
+  traduce a `DuplicateIdempotencyKeyException`). Tres resultados: **Claimed** (primera vez → ejecuta y,
+  en `afterCompletion`, si fue 2xx guarda status+body+contentType, si no libera la clave),
+  **Replay** (clave ya COMPLETED → repite la respuesta guardada sin re-ejecutar el negocio),
+  **InProgress** (clave en vuelo → **409**). El body se captura con `IdempotencyResponseCachingFilter`
+  (`ContentCachingResponseWrapper`); no se usó AOP porque aspectjweaver no está en el classpath.
+  Anotados **todos** los POST que crean recurso o tienen efectos no idempotentes: `requests` (7),
+  `reschedule-proposals` (4, incluye la carrera B8), `submit*Feedback` (2), `admin` crear-usuario/ban/
+  unban/grant-role (4), `moderation` warn/ban/revert/close/mark-not-provided/remove (6), crear reporte
+  (3), crear dirección, crear categoría, crear disponibilidad, crear servicio (multipart), aplicar
+  plantilla, activar/desactivar servicio y slots, adquirir rol OFFERER/CLIENT. Se **excluye**
+  `POST /addresses/verify` (lectura, no muta) y los endpoints de `auth` (pre-login: sin `userId` el
+  interceptor no actúa). Como la clave se indexa por `(userId, scope, key)`, los endpoints públicos sin
+  identidad simplemente no entran al mecanismo.
+  **Mejora de cabeceras:** el replay repite status + body + content-type **y** las cabeceras semánticas
+  (p. ej. `Location`, `X-*` de negocio) vía `IdempotencyHeaderCodec` (columna `response_headers`). Un
+  **denylist** excluye cabeceras de framework/por-petición: `Content-Length`/`Content-Type` (recalculada/
+  guardada aparte), hop-by-hop, `Date`/`Server`, `Set-Cookie` (sesión) y `X-Request-Id` (correlación,
+  debe reflejar la petición actual, no la original). Limpieza por `IdempotencyKeyCleanupScheduler`
+  (`@Scheduled` + `DistributedLock sched:idempotency-cleanup`, retención
+  `serviya.idempotency.retention-hours:24`). Entidad mapeada con `@JdbcTypeCode(SqlTypes.LONGVARCHAR)`
+  en `response_body`/`response_headers` (longtext) — **NO** `@Lob String`, que en Hibernate 6 espera
+  tinytext/CLOB y rompe `validate`. Migración `V3__idempotency_keys.sql`.
+  Verificado: unit del protocolo (6), integración MVC dedup+replay **con cabeceras** (Location/X-Custom)
+  con controller de prueba (H2), `SchemaValidationIT` con V1+V3 contra MySQL real (`validate` verde),
+  context-load + ArchUnit (9).
 - **M32 — Export de datos / derecho al olvido** (completa consent + soft-delete existentes).
 
 **6.5.b — Comportamiento y diseño**
 - **M33 — Problem Details (RFC 9457)** como cuerpo de error estándar (ya citado en el doc de diseño).
-- **M34 — Caché** de datos casi-estáticos (categorías, catálogos de tags, lecturas de métricas);
-  `@Cacheable` y Redis en microservicios. **Candidato prioritario**: la validación `isActive` del
-  usuario que hace `JwtAuthenticationFilter.isActiveUser()` en **cada petición autenticada**
-  (`userReadPort.findById`) — un `SELECT` a MySQL por request que con 2+ instancias se multiplica.
-  Cachear con TTL corto + invalidación al banear/eliminar (evita que `identity` sea cuello de botella
-  síncrono; alinea con la nota de "autenticación distribuida" en §7).
+- **M34 — Caché** de datos casi-estáticos (**PARCIAL-CERRADO en Fase 6 Redis, 2026-12-14**):
+  - **Nota de evolución (rama `api-gateway`):** el candidato original más crítico (`JwtAuthenticationFilter.isActiveUser()`
+    y revalidación de roles contra MySQL por request) **dejó de aplicar en esta arquitectura** porque la
+    autenticación pasó a JWT ES256 stateless validado por JWKS + umbral `auth:min_iat:{userId}` en `redis-coord`
+    (el gateway revoca sesiones al instante sin consultar MySQL).
+  - **Ya implementado (Fase 6 + 6.2):** `redis-cache` (`allkeys-lfu`, sin persistencia) + `RedisCacheConfig`
+    (con circuit breaker independiente `redis-cache`, F6-19) + `CacheSpec` cubriendo `platform-stats` (5m),
+    `categories` (30m), `service-feedback-tags` / `client-feedback-tags` (60m), `geocoding` (24h con clave
+    SHA-256 sin PII + negative caching, cierra parte de **M39**) y `offerer-summary` (3m + evict al editar perfil).
+  - **Estado:** **M34 CERRADO** (futuros cachés se conectan declarando un nuevo bean `CacheSpec`).
 - **M35 — Prevención de doble reserva / motor de agenda**: verificar y, si falta, implementar detección
   de conflicto de horario del oferente (anti-doble-booking, buffers, zona horaria). **Posible gap de
   corrección — verificar en código.**
@@ -609,11 +850,17 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
   corto (reusar el patrón de Fase 4), caché de direcciones→coordenadas (encaja con `redis-cache`, Fase 6),
   y rate-limit de salida. Revisar además si `spring-boot-starter-webflux` (traído solo por `WebClient` en
   una app servlet) se puede sustituir por `RestClient` para no cargar el stack reactivo completo.
-- **M40 — `@Version` sin retry en métricas (refinar B7)**: `@Version` convierte el lost-update en
-  `OptimisticLockException`, pero **no hay reintento**: en el listener `@TransactionalEventListener`
-  (AFTER_COMMIT, REQUIRES_NEW) la excepción se loguea y **el incremento de métrica se pierde** bajo
-  contención. Es mejor que corromper, pero incompleto. Cierre real = **M2** (contadores atómicos por SQL:
-  `UPDATE ... SET x = x + 1 WHERE id=? AND version=?`) o añadir retry con backoff en los listeners.
+- ~~**M40 — `@Version` sin retry en métricas (refinar B7)**~~ **RESUELTO (2026-12-14): retry con backoff
+  en el inbox.** `@Version` convertía el lost-update en `OptimisticLockException` que el listener
+  AFTER_COMMIT logueaba y **perdía** el incremento bajo contención. Ahora `EventInbox.runOnce` (el único
+  chokepoint por el que pasan los 18 listeners de métricas) ejecuta cada intento en su propia transacción
+  vía `TransactionTemplate` (REQUIRES_NEW) dentro de un **bucle de reintento** (`MAX_ATTEMPTS=5`, backoff
+  lineal + jitter) que captura `OptimisticLockingFailureException`/`CannotAcquireLockException`: al chocar,
+  reabre tx, **re-lee la fila fresca y re-aplica** el incremento → ningún incremento se pierde. Elegida la
+  vía "retry" (de las dos que planteaba M2/B7) por ser un único punto de cambio sin reescribir cada
+  contador a SQL atómico. Cubierto por `EventInboxTest` (idempotencia + reintento hasta éxito + agotamiento)
+  y `ClientMetricsServiceTest`. Con esto **B7 queda cerrado del todo** (antes "parcial": corrupción evitada
+  pero incremento perdible). La opción de contador atómico SQL puro queda como mejora futura opcional (M2).
 - **M38 — Secretos de dev (`JWT_SECRET` y `ENCRYPTION_KEY`) marcados inseguros por el guard B6**: tras
   integrar `main`, el guard de B6 rechaza secretos con `dev-`/`change-me`/`example`/`default` o <32 chars,
   **tanto en `JwtService` (JWT_SECRET) como en `PiiAttributeConverter` (ENCRYPTION_KEY)**. Con los valores
@@ -638,9 +885,288 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 > Roadmap inmediato sugerido tras la Fase 0: **pagos** (define el modelo de negocio) y **tiempo real**
 > (chat + notificaciones). El resto, incremental.
 
+**6.5.d — Observabilidad y consistencia transversal entre servicios (auditoría 2026-11-22)**
+
+Hallazgo (verificado en código): la observabilidad de la Fase 6 (auth) se construyó **auth-first** — monolito
+y gateway completos; notif con métricas+correlación; **el chat quedó corto** y **no hay servidor que consuma
+las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), con 107 clases Java. Matriz:
+
+| Capacidad | monolito | notif | gateway | chat | identity (Slice 0) |
+|---|---|---|---|---|---|
+| Resource server ES256/JWKS | ✅ | ✅ | ✅ | ✅ (`JwtDecoderConfig`) | ❌ placeholder `permitAll` |
+| Error 4.4 (`code`+`correlationId`) | ✅ | ✅ | ✅ | ⚠️ `code` propio `CHAT_*`; verificar `correlationId` en el cuerpo | n/a |
+| Métricas `/actuator/prometheus` | ✅ | ✅ | ✅ | ✅ (`micrometer-registry-prometheus` en 9090 + dominio: `chat_ws_connected_users`, `chat_outbox_events_published_total`; `/actuator/**` permitido; scrape + dashboard de Grafana, 2026-11-25) | pom listo, sin endpoints |
+| Correlation-id en MDC/logs | ✅ (`requestId`) | ✅ (`requestId`) | ⚠️ solo cabecera (reactor→MDC pendiente) | ✅ (clave `correlationId`, distinta) | patrón sí, filtro no |
+| Auditoría de seguridad | ✅ `security_audit` | ❌ | n/a | ❌ | n/a |
+
+- **M41 — Observabilidad de los microservicios (más allá de auth/gateway).** Fallas por servicio en la matriz
+  de arriba. Acciones:
+  - (a) **chat sin métricas → HECHO 2026-11-22 (endpoint):** añadido `micrometer-registry-prometheus` +
+    expuesto `/actuator/prometheus` en el puerto de gestión `9090` (no publicado), como notif/monolito. Da ya
+    las métricas estándar (JVM, `http.server.requests`, …). **Métricas de dominio → HECHO 2026-11-22:** gauge
+    `chat.ws.connected_users` (usuarios con sesión WS activa) + contador `chat.outbox.events.published{routing_key}`
+    (throughput de eventos al bus; los **mensajes** se observan por el tag `routing_key="chat.message.sent"`).
+  - (b) **Servidor Prometheus + Grafana en `docker-compose` → HECHO 2026-11-25 (T6.23).** Servicios
+    `prometheus` (:9091) + `grafana` (:3000) en el compose raíz; `observability/prometheus.yml` (scrape de
+    monolito/gateway/notif por `:9090/actuator/prometheus` + reglas `prometheus-alerts.yml`) y
+    `grafana-datasource.yml` (autoconfig). Verificado: monolito UP, 7 reglas cargadas, Grafana healthy.
+    Gateway/notif aparecen UP con sus imágenes actuales (rebuild del gateway por su imagen previa al puerto
+    9090; notif levantado). **Ampliación 2026-11-25:** **3 dashboards provisionados** (`observability/dashboards/`):
+    *Auth & Edge*, *Visión general de la plataforma* (por label `service`) y **ServiYa — Chat (tiempo real)**
+    (`chat_ws_connected_users`, `chat_outbox_events_published_total{routing_key}` + genéricas del chat). Se
+    **habilitó el scrape del chat** en `prometheus.yml` y se permitió `/actuator/**` en su `SecurityConfig`
+    (mismo fix que gateway/notif). **Verificado:** gateway+monolito+notif **UP** con datos; los 3 dashboards
+    provisionados en Grafana. El target `chat-service` queda presente y muestra datos cuando el stack de chat
+    se levanta (falta `CHAT_DB_ROOT_PASSWORD`/`CHAT_DB_PASSWORD` en `.env`). *Gotcha Grafana:* la contraseña
+    admin se fija solo en el 1.er init del volumen; cambiar por `grafana cli admin reset-admin-password`. Ver
+    guía de auth T6.23. **Pendiente menor:** dashboards de dominio/negocio del monolito.
+  - (c) **Clave de MDC → RESUELTO 2026-11-22: unificada a `correlationId` en todo el sistema.** Se cambió el
+    monolito (`AuditContextFilter` + patrón de log) y notif (`CorrelationIdMdcFilter` + patrón) de
+    `requestId`→`correlationId`; el chat **ya la usaba** y además la tiene **ligada a su correlation/causation
+    ID de eventos** (`OutboxEventPublisher`/`EventEnvelope`), por eso se convergió a **su** término (estándar
+    de tracing) y no al revés. De paso se corrigió una inconsistencia **interna** del monolito
+    (`AuditContextFilter`=`requestId` vs `CorrelationContext`=`correlationId`). Ya coincide con el campo
+    `correlationId` del cuerpo de error 4.4. Una consulta de logs agregados por `correlationId` sirve para todos.
+  - (d) **Auditoría de seguridad solo en el monolito.** El `monolito` queda **excluido** de esta deuda (se
+    está descomponiendo). **Requisito registrado:** todo microservicio que se separe (identity el primero)
+    debe incorporar auditoría/observabilidad equivalentes — **se asegura en la Fase 8 y posteriores** (parte
+    de la definición de "listo" de cada extracción). Opciones de almacenamiento de auditoría evaluadas (P6.1),
+    para elegir en prod: **1)** tabla en BD (lo actual) + retención/particionado por fecha; **2)** logs
+    estructurados → colector/SIEM (ELK, Grafana Loki, Wazuh, Splunk); **3)** evento de auditoría al bus
+    (RabbitMQ/Kafka) + consumidor dedicado que persiste (desacopla del path de la petición, escala, varios
+    consumidores); **4)** almacenamiento inmutable/WORM (write-once) si la auditoría necesita valor
+    legal/forense. Hoy = tabla + logs JSON en paralelo (suficiente pre-prod).
+
+- **M42 — Consistencia transversal de decisiones y mejoras entre servicios.** Riesgo sistémico: decisiones ya
+  tomadas (error 4.4, ES256/JWKS, correlación, métricas, rate-limit) no se aplican de forma uniforme. El chat
+  (equipo distinto) es el caso más visible: **(i) formato de error** — RECONCILIADO 2026-11-22: el chat usa
+  **RFC 9457 (Problem Details)**, una elección de estándar documentada (su `openapi.json`/guía) y probada, y
+  se **acepta como variante equivalente** del contrato 4.4 (invariante: `code` estable + mensaje +
+  correlation-id; `api.js` ya maneja ambas formas; ver guía §4.4). Queda un **ajuste blando**: alinear con el
+  equipo de chat los **valores** de `code` transversales (`CHAT_RATE_LIMITED`→`RATE_LIMITED`, los 403 de
+  dominio→`FORBIDDEN`) para que un cliente que ramifica por `code` vea los mismos valores en todos los
+  servicios; **y (añadido 2026-12-14, raíz M30)** alinear la **taxonomía de estado**: el chat mete las
+  reglas de negocio en **400** (`ProblemResponses.statusFor` no tiene `422`), mientras monolito/diseño usan
+  **422** para regla de negocio. Si se coordina, el chat debería devolver 422 para sus violaciones de regla
+  (p. ej. `UserCannotSendException`) y reservar 400 para validación de forma. **(ii) clave de MDC divergente**
+  (`correlationId` vs `requestId`); **(iii) sin métricas**.
+  Acción: **checklist transversal por servicio** (resource server ES256, error 4.4 con `code` estándar,
+  métricas `/prometheus`, correlación con clave unificada, auditoría si aplica, **y alta en la rutina de CI**)
+  atado a los **contract tests (M24 / T6.19–21)** y a la definición de "listo" de cada servicio nuevo. Los
+  contract tests son la red que evita que esto se repita.
+
+  > **⚙️ REGLA DE CI (2026-11-22):** **todo microservicio nuevo debe añadirse a la matriz de la rutina de CI**
+  > (`.github/workflows/ci.yml`, job `backend-test`, lista `matrix.module`), para que sus tests —incluidos los
+  > contract tests (T6.22)— corran como gate en cada push/PR. Hoy la matriz cubre `serviya`, `api-gateway`,
+  > `notifications-service`, `chat-service`, `identity-service`; al extraer un servicio nuevo (p. ej. en
+  > Fase 8) hay que **sumarlo ahí**.
+
+  > **✅ CONTRACT TESTS CERRADOS (2026-11-25) — T6.19/T6.20/T6.21:** verificados local (`mvn install` del
+  > monolito: `JwtDecoderTokenContractTest`, `ErrorResponseContractTest`, `JwksControllerTest` OK + stub jar
+  > instalado) y como gate en CI. **Stub-runner formal añadido:** `JwksStubRunnerContractTest` (gateway) corre
+  > el stub del productor y verifica el consumo del contrato JWKS → un cambio de forma del emisor rompe el
+  > build del consumidor. Va en un **job de CI dedicado** `contract-stub-runner` (instala el stub del monolito y
+  > corre el test `@Tag("stubrunner")` con `-Dgroups=stubrunner`); el build normal lo excluye
+  > (`excludedGroups=stubrunner`). **REGLA:** al mover el emisor del JWKS a `identity-service` (Fase 8A Slice 1),
+  > repuntar el productor del stub a ese servicio y actualizar el job dedicado.
+
+  > **🔎 AUDITORÍA TRANSVERSAL (2026-12-14) — raíz de M42, tras M27.** Se revisaron los 5 servicios contra las
+  > decisiones ya resueltas. **Verificado OK:** CI matrix (5 servicios + frontend); Flyway+`validate` (serviya,
+  > notif, chat; identity comparte esquema y valida; gateway sin BD); `created_at` manual (0 `@CreationTimestamp`
+  > reales); idempotencia adecuada por servicio (serviya kernel `@Idempotent`; chat vía `clientMessageId`; notif
+  > consumidor idempotente); error 4.4/Problem Details reconciliado (ver arriba). **Gaps M27 arreglados en el
+  > gateway** (detallados en M27): allowlist del `verify-email` público + cuotas por IP de los nuevos paths de
+  > auth. **chat `@Version` — ANALIZADO A FONDO 2026-12-14: NO es deuda (retractado el hallazgo inicial).**
+  > El `grep @Version=0` era superficial. Al trazar TODAS las rutas de mutación, el chat protege su estado
+  > concurrente con mecanismos **válidos y, para sus patrones de acceso, preferibles** al bloqueo optimista:
+  > (1) `ConversationEntity` (status/context_status/last_seq) sólo muta en `ApplyRequestStatusService` vía
+  > `findByRequestIdForUpdate` = **SELECT … FOR UPDATE (bloqueo pesimista)** antes de mutar en la misma
+  > transacción; la creación usa **UNIQUE + `ConversationAlreadyExistsException`**. (2) `ParticipantEntity`
+  > (`last_read_seq`) sólo se actualiza con `advanceReadPointer` = **UPDATE condicional monótono**
+  > (`… and lastReadSeq < :seq`), atómico y sin read-modify-write (un bulk `@Modifying` **ignora `@Version`**
+  > de todos modos). (3) `UserDirectoryEntity` es una **proyección event-sourced** (upsert last-writer-wins
+  > alimentada por `USER_REGISTERED/UPDATED`); `@Version` no es la herramienta (lo sería el guardado por
+  > `occurredAt`). `MessageEntity` es append-only. **Conclusión:** añadir `@Version` sería redundante y
+  > potencialmente contraproducente (mezcla con el lock pesimista; drift en bulk updates) y exigiría cambiar
+  > el esquema de otro equipo sin beneficio → **NO se añade**. La convención **B16** se cumple en espíritu
+  > (estado concurrente controlado) mediante otro mecanismo. Pendiente futuro ya registrado: cuando
+  > `identity-service` asuma la emisión de tokens, portar `@StrongPassword` + verificación de correo + claim
+  > `email_verified`.
+
+- **M43 — Endurecimiento de la sesión/refresh contra robo de cookie (mejora futura).** La cookie de refresh
+  ya es `HttpOnly; SameSite=Strict; Secure(prod); Path=/api/v1/auth` + rotación + detección de reuso
+  (revoca la familia) — inmune a robo por XSS; el riesgo residual es malware/acceso local y la **ventana de
+  reuso** (mientras el ladrón usa el refresh y el legítimo no refresca). Opciones a evaluar: **token binding**
+  (atar el refresh a huella de dispositivo/IP), **DPoP / mTLS de cliente** (prueba criptográfica de posesión),
+  **alertas por geolocalización/cambio de dispositivo**, **rotación más agresiva**. Complementa M29 (backoff
+  por cuenta + MFA de admins). No urgente pre-prod; el modelo actual es estándar.
+
+- **M44 — Unificar el formato de error del sistema hacia RFC 9457 (Problem Details), el estándar que ya
+  sigue el chat.** Hoy conviven dos formas (ambas aceptadas, guía §4.4): el **shape 4.4 custom**
+  (`{status, error, code, message, correlationId}`, `application/json`) en monolito/gateway/notif, y
+  **RFC 9457** (`{type, title, status, code, trace_id}`, `application/problem+json`) en el chat. RFC 9457 es
+  un **estándar IETF**; el 4.4 es bespoke. Deuda (dirección preferida del usuario, 2026-11-22): **converger
+  todo el sistema a RFC 9457** y retirar el shape custom, para tener **un solo estándar** en vez de dos.
+  Alcance: migrar `ErrorResponse` (monolito/notif) y los escritores de error del gateway
+  (`GatewayErrorWriter`/entry-point/handlers) a Problem Details; actualizar el contrato §4.4, los contract
+  tests (T6.21) y el frontend (`api.js` ya maneja ambas formas, así que el cambio es de backend). Mantener
+  el `code` estable como invariante. Complementa el ajuste blando de valores de `code` transversales (M42).
+
+- **M45 — Deuda de lint del frontend (~22 errores).** `npm run lint` (eslint flat config) falla con ~22
+  errores pre-existentes, sobre todo **`react-hooks/set-state-in-effect`** (15: `setState` síncrono dentro de
+  `useEffect`, patrón usado en varias páginas) + `react-hooks/immutability`, más ~13 warnings
+  (`exhaustive-deps`). **No son regresión**; los destapó el gate de CI (T6.22). **CI (2026-11-23):** el job del
+  frontend corre `lint` como **advisory (no bloquea)** y gatea con **`build`** (que pasa). **Arreglado de paso:**
+  el `no-undef 'process'` (3 ocurrencias en `App`/`ErrorPage`/`ErrorBoundary`) — `process.env.NODE_ENV` no
+  existe en el navegador con Vite y estaba justo en los componentes de error (riesgo de doble fallo/pantalla en
+  blanco); migrado a `import.meta.env.DEV`. **Progreso 2026-11-23 (Fase A, quick wins):** eliminados todos los
+  `no-unused-vars` (`Hero`, `ProfilePage` catch + estado `offererProfile` write-only) y el
+  `react-hooks/immutability` de `ProfilePage` (se movió `reverseGeocode` antes de su efecto → se resolvió el
+  "accessed before declared"; como ese efecto hace `setGeoLoading` síncrono, quedó reclasificado como un
+  `set-state-in-effect` normal, que se limpiará con M46). Lint: **19→16 errores** (los 16 restantes son TODOS
+  `react-hooks/set-state-in-effect`) + 13 warnings `exhaustive-deps`. **Pendiente = M46:** migrar el
+  data-fetching a un hook/TanStack Query elimina los 16 `set-state-in-effect` + los `exhaustive-deps` por
+  construcción. Backlog frontend consolidado en §2.4.1.
+
+- **M46 — Abstracción de data-fetching del frontend (raíz de la deuda de lint M45).** La mayoría de los
+  errores/warnings de lint vienen de un mismo patrón: **cada página hace el `fetch` directamente dentro de un
+  `useEffect` y llama `setState`** (el stack es `fetch` plano, sin axios ni React Query). La regla nueva
+  `react-hooks/set-state-in-effect` marca ~15 casos y `exhaustive-deps` ~13 (en ~13 páginas: dashboards,
+  history, requests, search, profile, availability, reports…). Suprimir la regla línea a línea **no** es
+  arreglo. **Fix escalable (recomendado):** un **hook compartido de fetching** —`useApi`/`useResource` que
+  devuelva `{data, loading, error, reload}` y encapsule loading/error/`setState` **fuera** del componente— o
+  adoptar **SWR/React Query** (ligero). Resuelve ambas reglas **por construcción** y unifica el manejo de
+  carga/error/reintento en todas las páginas (mejora de mantenibilidad y escalado, no solo "callar el lint").
+  Refactor mediano → hacerlo deliberadamente página por página. **Fuera de esta deuda (se arregla ya):**
+  `no-unused-vars`, el `react-hooks/immutability` puntual de `ProfilePage`, y los sync de estado simples. Los
+  `no-unused-vars` de `RequestServicePage` se resolvieron **borrando** la página (F4, 2026-11-23).
+  **Decisión 2026-11-23: TanStack Query (React Query v5)** — es *estado de servidor*, NO una lib de estado de
+  cliente (no contradice "sin Redux/Context"); da caché, dedup y revalidación. Se monta sobre `api.js` (los
+  fetchers), así el **refresh de 401 se conserva** (el fetcher lo hace); su `retry` se configura para saltar
+  401/403. **Progreso:** (1) instalado `@tanstack/react-query@5.108.3` + `QueryClientProvider` en `main.jsx`
+  (`app/queryClient.js`, `retry` 401/403 off, `staleTime` 30s). (2) **`SearchPage` migrada como referencia:**
+  categorías + búsqueda/paginación pasan a `useQuery` (queryKey = filtros + página ⇒ refetch automático;
+  `setPage` en la paginación; reset a página 0 al cambiar filtros; rama de error en el render). Elimina su
+  `set-state-in-effect` de fetch + 2 `exhaustive-deps`. **Lint 16→14 errores, 13→11 warnings; build verde**
+  (verificado por build+lint, **falta smoke test manual** de búsqueda/paginación/filtros). El sync URL↔estado
+  de `SearchPage` **también se resolvió** (2026-11-23): `nameQuery`/`activeCatId`/`offererIdFilter` se
+  **derivan de `searchParams`** en render (URL = fuente única; sin estado ni efecto de sync; `setPage(0)` en
+  los handlers), eliminando el último `set-state-in-effect`. **`SearchPage` queda en 0 problemas de lint.**
+  **Migración en lote (2026-11-23), mismo patrón `useQuery`:** `ClientDashboardPage`, `ClientHistoryPage`,
+  `OffererHistoryPage`, `MyReportsPage` (`enabled:!!userId` + `select`), `ClientRequestsPage` +
+  `OffererRequestsPage` (filtro+paginación; optimistas de cancel/confirm/reschedule → `refetch()`),
+  `ReschedulesPage` + `OffererReschedulesPage` (el `Promise.all` de pending+history → **una** `useQuery` que
+  devuelve ambos; accept/reject/cancel → `refetch()`), `OffererDashboardPage` (solicitudes activas; acciones →
+  `refetch()`), `AdminUsersPage` (queryKey = filtros+page; ban/baja/crear/editar → `refetch()`), y
+  `OffererProfilePage` (su sync de estado del avatar del navbar pasó a **derivarse en render**, no efecto).
+  **Lint: 19 → 3 errores, 9 → 7 warnings; build verde** en cada lote (verificado por build+lint; **falta smoke
+  test manual** de cada página migrada). Commits `3e13966`…`149d0de` en `api-gateway`.
+  **Los 3 errores restantes (seed/sync de estado editable) — CERRADOS (2026-11-23, opción (b) refactor,
+  elegida por el usuario).** No eran data-fetching de lista sino *estado editable sembrado desde un dato
+  externo*, donde `useQuery` no elimina el `setState` en efecto; se resolvieron sin suprimir la regla:
+  • **`AvailabilityPage` (era :164):** disponibilidad por servicio → **overlay/diff sobre `useQuery`**. El dato
+  del servidor vive en la query (`['service-availability', selectedServiceId]`, `enabled`); `serviceEdits`
+  (`{serviceId, schedule}`) guarda **sólo** la copia en edición y a qué servicio pertenece; `serviceSchedule`
+  (y `initialServiceSlots`) se **derivan** (overlay si hay ediciones del servicio activo, si no el dato del
+  servidor). Guardar/aplicar-plantilla → `setServiceEdits(null)` + `refetch()`. Las ediciones se descartan al
+  cambiar de servicio por construcción (el `serviceId` del overlay deja de coincidir). *Nota de comportamiento:*
+  volver a un servicio con ediciones sin guardar ahora las conserva (antes re-leía del backend); aceptable.
+  • **`ProfilePage` / `AddressModal` (eran :40 y :74):** patrón *"no necesitas un efecto"*. El seed del form
+  desde `editedAddress` pasó a **`defaultValues` de react-hook-form + inicializador perezoso de `useState`**
+  (el modal se re-monta por apertura, así que el montaje ya trae los valores correctos; se eliminó `reset()`
+  del efecto). El *reverse-geocoding* se dispara **desde el evento** (clic en el mapa / arrastre del marcador /
+  "usar mi ubicación"), no desde un efecto que observa `location`. *Nota de comportamiento:* al **editar** una
+  dirección ya guardada ya **no** se re-geocodifica en el montaje (conserva su texto; probablemente mejor).
+  **Lint: 0 errores** (quedan **5 warnings `react-hooks/exhaustive-deps`** preexistentes: `ProfilePage:371/384`,
+  `ClientSchedulePage:75`, `OffererServicesPage:247`, `ServiceDetailPage:98` — advisory, cleanup aparte).
+  **CI: el step `lint` se volvió BLOQUEANTE** (se quitó `continue-on-error`; `eslint` falla el gate ante
+  cualquier ERROR nuevo, las warnings siguen advisory). Commits `149d0de`…(este lote) en `api-gateway`.
+  **PENDIENTE (bloqueante antes de cerrar M46):** smoke test manual en runtime de TODAS las páginas migradas —
+  en especial las dos con cambio de comportamiento (editar disponibilidad por servicio; editar/crear dirección
+  con el mapa). Verificado sólo por build+lint.
+  **Smoke test ejecutado (2026-11-24, stack docker local):** flujos A/B/C verificados manualmente por el
+  usuario; M46 queda **validado en runtime**. Se levantó el stack completo (gateway+backend+mysql+redis-coord+
+  frontend); gotchas del entorno: el `.env` estaba pre-ES256 (hubo que generar par EC P-256), faltaban 3
+  passwords de Redis, y el rate limiter en frío devolvía 429/500 (se desactivó `RATE_LIMIT_ENABLED` solo para
+  la prueba). El smoke destapó varios bugs de UX **pre-existentes** (no de M46), corregidos aparte (ver M47).
+
+- **M47 — Correcciones de UX del smoke test + switcher de rol (IMPLEMENTADO 2026-11-24).** Hallazgos del smoke
+  test manual, todos **pre-existentes** (no regresiones de M46), resueltos:
+  • **Contraseña ver/ocultar:** componente reutilizable `PasswordInput` (icono `eyeOff`) en **todos** los
+  campos (login, registro, restablecer, perfil, crear usuario admin). Cambiar contraseña revoca la sesión
+  (min_iat) → ahora cierra sesión y redirige a `/login` con aviso (antes dejaba al usuario hasta un 401 seco).
+  • **Mapa (Leaflet):** `shared/leafletIcon.js` reconfigura el icono por defecto (Vite lo mostraba como imagen
+  rota) en Perfil y Registro; `RecenterMap` robusto (el `flyTo` en el montaje del modal con tamaño 0 lanzaba y
+  el error subía al Error Boundary → "error inesperado"): difiere + `invalidateSize`+`setView` + try/catch.
+  • **Servicio/disponibilidad:** icono de caneca al borrar franja; hora de solicitud con `<input type=time>`
+  libre; nombres de día correctos (0=Domingo) y rango en AM/PM (quitado "Día 0").
+  • **Switcher de rol (CLIENT/OFFERER/ADMIN):** nuevo concepto **rol activo** persistido (`getActiveRole`/
+  `setActiveRole`) que decide el menú de las páginas compartidas (`navForActiveRole`); componente reutilizable
+  `RoleSwitcher` en el `Sidebar` y el `AdminSidebar` (CLIENT/OFFERER cambian el modo del shell, ADMIN salta a
+  su área propia; solo con 2+ roles). Los paneles fijan el rol activo al entrar. Se retiró "Buscar servicios"
+  del menú de oferente. Commits `fde82db` (backend logging), `b227fbf` (frontend) en `api-gateway`.
+  **Nota menor abierta:** un usuario **solo-ADMIN** en una página compartida ve el menú de cliente por defecto
+  (cosmético, preexistente). **Backend:** el `GlobalExceptionHandler` ahora **loguea los 500 inesperados** con
+  stack+correlationId (antes se tragaban en silencio).
+
+- **M48 — Validación de auto-solicitud (RESUELTO 2026-11-24).** Un usuario con rol dual podía crear una
+  `ServiceRequest` sobre **su propio servicio** (clientId == offererId del servicio). Añadida la guarda en
+  `ServiceRequestCommandService.createRequest` (tras `findById`): `service.offererId() == command.clientId()`
+  → `BusinessRuleException` (**400** `BUSINESS_RULE`, "No puedes solicitar tu propio servicio"). Verificado
+  e2e (auto-solicitud → 400; cliente distinto pasa la guarda). Commit en `api-gateway`.
+
+- **M49 — Extender React Query como patrón por defecto del estado de servidor (CERRADO 2026-11-25).** Hoy
+  `@tanstack/react-query` se usa **selectivamente** (12 páginas de listas/lectura migradas en M46); ~16 páginas
+  siguen con `useEffect`+fetch y **ninguna** acción usa `useMutation` (hacen `refetch()` manual). Plan por
+  valor: (a) **datos compartidos** — una query de `me/profile` (se re-pide en muchas páginas) y los
+  **contadores de no-leídos** de notificaciones/chat (hoy `setInterval` cada 30 s a mano en `DashboardLayout`)
+  → `refetchInterval` + caché compartida; (b) **`useMutation` + `invalidateQueries`** en las acciones
+  (cancel/accept/reschedule/ban/crear) en vez del `refetch()` manual; (c) resto de páginas de lectura (Profile,
+  ServiceDetail, RequestDetail, Admin) → también elimina las **5 warnings `exhaustive-deps`** restantes.
+  Adoptarlo como default para páginas nuevas; migración oportunista, no big-bang.
+  **Progreso M49 (2026-11-24/25) — prácticamente COMPLETO:**
+  • **Datos compartidos:** polling de no-leídos del `DashboardLayout` → `useQuery`+`refetchInterval`; hook
+  compartido `useMyProfile` (adoptado en dashboards y OffererServices).
+  • **Acciones → `useMutation` + optimista:** ClientRequests (plantilla), ClientDashboard, OffererDashboard,
+  Reschedules (cliente/oferente), OffererSchedule, OffererServices (CRUD), y las acciones de NotificationsPage.
+  • **Lecturas → `useQuery`:** ClientSchedule, ServiceDetail, HomePage, OffererSchedule, AdminDashboard,
+  AdminReports, Notifications (paginada), RequestDetail (compuesta), OffererProfile, OffererServices,
+  ProfilePage (direcciones compartidas + overlay editable del perfil oferente).
+  • **Consistencia:** selectores de hora de reprogramar/proponer → `input type=time`.
+  • **Resultado: lint del frontend 0 errores y 0 warnings (100% limpio).** Ya se puede subir
+  `react-hooks/exhaustive-deps` a *error* en la config de eslint para blindar contra regresiones.
+  • **Decisión: el chat (ConversationView/MessagesPage) QUEDA EXCLUIDO de M49 (2026-11-25).** No es el
+  antipatrón que M49 ataca ("fetch-en-efecto que solo se muestra"): es **estado de tiempo real**. Los mensajes
+  llegan por **WebSocket** (`onMessage → setMessages(merge)`), hay **envío optimista con cola de pendientes**
+  (sending/enviado/fallido), **scroll infinito por cursor** y `bump` para actualizar la lista en vivo. Su
+  `useEffect` inicial **siembra estado local que luego vive mutado por el WS** — eso es legítimamente estado
+  local, no estado de servidor cacheable.
+    - *Rendimiento:* no gana nada. El cuello es el WebSocket y el render, no el fetch; y la caché de RQ aporta
+    poco con datos tan volátiles (se invalidan casi tan seguido como se actualizan). El único beneficio sería
+    menor (mostrar mensajes cacheados al reabrir una conversación).
+    - *Calidad:* `useInfiniteQuery` + `setQueryData` (patrón RQ para WS) sería algo más limpio en la paginación
+    y la carga inicial, **pero el núcleo custom se mantiene igual** (cola de envío optimista + `mergeMessages`/
+    dedup por `seq`), así que la ganancia es marginal y no justifica el riesgo de reescribir realtime (orden de
+    mensajes, duplicados, scroll) — más aún sin poder smoke-testearlo (chat-service no levantado). El chat **ya
+    pasa el lint** (incluido `exhaustive-deps` en error), así que no hay deuda de lint que lo empuje.
+    - *Reconsiderar solo si:* el chat crece mucho (más features/devs y la consistencia pesa) o se quiere
+    explícitamente el "instantáneo al reabrir"; en ese caso, con el chat-service arriba para verificar.
+  • **AdminServices/AdminFeedback** tampoco son objetivos (ya buscan por acción del usuario, no fetch-en-efecto).
+  **Con el chat excluido y justificado, M49 queda CERRADO.**
+
+- **M50 — Hallazgos del smoke test de acciones (2026-11-24).**
+  • **Reprogramación libre del cliente fuera de disponibilidad (RESUELTO, backend).** `rescheduleRequest` no
+  validaba disponibilidad; añadido `checkServiceAvailability`. El flujo de propuesta del oferente
+  (`acceptProposal`) es independiente y sigue pudiendo salirse (por diseño). Verificado e2e (fuera→400,
+  dentro→201). Commit en `api-gateway`.
+  • **Error intermitente al cancelar (REVISADO, sin acción).** No se reproduce como error del servidor: un
+  cancel limpio devuelve 204, **0 `500` en el log** (que ahora se registran), rate limiting off, y el código
+  optimista solo toca la caché del cliente. Hipótesis: borde de expiración del access token (15 min) →
+  401+refresh+retry; transitorio. Si recurre con error real del servidor, el logging del handler lo capturará.
+
 ### 6.6 Adopción de Redis (sustrato de coordinación) — decisiones y aplazamientos (2026-10-10)
 
-> **Fuente de verdad detallada:** `documents/redis/guia-redis-implementacion.md` (guía dedicada, 9 fases,
+> **Fuente de verdad detallada:** `documents/software-architecture/redis/guia-redis-implementacion.md` (guía dedicada, 9 fases,
 > registro de decisiones tipo ADR). Esta sección es el **resumen + tracker de aplazamientos**, para no
 > perder de vista lo postergado. Resuelve la **deuda #1 (M4)** y, por fases, **#6/M13** y **M34**.
 
@@ -679,16 +1205,28 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 > (Redis colgado): primeras req ~650ms (2×300ms), breaker abre, resto fast-fail ~20ms, todas 401 (OPEN
 > sigue sirviendo); al recuperar, 429 vuelve a aplicar; arranque con Redis detenido OK.
 >
-> **Fase 5 (observabilidad + pruebas) — slice A ✅ (2026-10-11):** observabilidad **del lado de la
-> aplicación**. Métricas en `/actuator/prometheus` (`micrometer-registry-prometheus`), servido en un
-> **puerto de management separado (9090) NO publicado al host** (solo red interna; adelanta parte de Fase 7;
-> evita filtrar métricas internas por el 8080 público). Métricas: `ratelimit.decision`,
-> `resilience4j.circuitbreaker.*` y **nuevas** `redis.lock.acquire`/`redis.lock.renew`/`redis.lock.release`
-> (ciclo de vida completo del lock; `result=lost` en renew/release → alerta de locks perdidos). Pruebas:
-> contrato Lua + concurrencia ya cubiertos (lock 7 / limiter 7, +test de métricas). **DIFERIDO a Fase 7** (observabilidad externa, elegido en slice A): `redis_exporter` (usuario
-> `monitor`, D-18) + **Prometheus** + **Grafana** + dashboards + alertas, y CI. Sin retrabajo: Prometheus
-> solo scrapea el endpoint ya expuesto.
-> **Siguiente: Fase 6** (caché sobre `redis-cache` — incluye el candidato M34 de cachear `isActive`).
+> **Fase 5 (observabilidad + pruebas) ✅ COMPLETADA (slice A 2026-10-11 + cierre 2026-12-14):**
+> - *Lado aplicación (slice A):* `/actuator/prometheus` en puerto de management separado (`9090`, no publicado al host),
+>   métricas `ratelimit.decision`, `resilience4j.circuitbreaker.*`, `redis.lock.acquire`/`renew`/`release` y
+>   **`redis.lock.held`** (Timer, §3.5). Pruebas de contrato Lua, concurrencia y métricas con Testcontainers (`redis:8.2-alpine`)
+>   ejecutándose en CI (`.github/workflows/ci.yml`).
+> - *Observabilidad externa (cierre 2026-12-14, D-18, integrado sin duplicados):* `redis-exporter` (`oliver006/redis_exporter:v1.66.0-alpine`,
+>   usuario ACL `monitor`, red interna `serviya-redis-net`, sin puertos al host) en `infra/redis/docker-compose.redis.yml`;
+>   Prometheus existente (`docker-compose.yml`, conectado a `default` + `redis-net` y corregido el mount de `prometheus-alerts.yml`)
+>   scrapeando `redis-exporter:9121` (`job=redis-coord`, `redis_up=1`); grupo de alertas `serviya-redis` (7 reglas) añadido en
+>   `prometheus-alerts.yml`; dashboard auto-provisionado `documents/microservicios/observability/dashboards/serviya-redis.json` en Grafana.
+>
+> **Fase 6 (caché sobre `redis-cache`) ✅ COMPLETADA (2026-12-14):**
+> - *Infraestructura (D-12 / D-13):* `infra/redis/conf/cache.conf` (`allkeys-lfu`, sin persistencia), `infra/redis/acl/users.cache.acl.tpl`
+>   (usuario `svc-serviya-cache` restringido a `~cache:serviya:*`, sin `KEYS`), servicio `redis-cache` (`read_only`, `tmpfs /data`,
+>   sin `ports:`) + `redis-cache-exporter` en `infra/redis/docker-compose.redis.yml` y job `redis-cache` en `prometheus.yml`.
+> - *Aplicación (D-10):* `shared/cache/RedisCacheConfig` + `CacheSpec` (patrón modular que pasa `ModuleBoundaryTest`),
+>   `RedisCacheManager` con prefijo `cache:serviya:v1:` (`REDIS_CACHE_KEY_VERSION`), serialización JSON tipada sin `@class`
+>   (`FAIL_ON_UNKNOWN_PROPERTIES=false`), TTL con jitter ±10 %, `BatchStrategies.scan(1000)`, estadísticas habilitadas,
+>   `GracefulCacheErrorHandler` (degrada a BD si `redis-cache` cae) y health por `PING` (`redisCacheHealthIndicator`).
+> - *Primeros cachés:* `platform-stats` (5m ± 10 %) y `categories` (30m ± 10 %, `@CacheEvict` al crear categoría). Verificado
+>   con `RedisCacheConfigTest` (5/5), `ModuleBoundaryTest` y `ServiyaApplicationTests` (15/15 verdes) + smoke en vivo.
+> **Siguiente: Fase 7** (endurecimiento para producción: TLS, gestor de secretos, backups RDB, tuning de host y runbooks).
 >
 > **Merge `main` → `redis` (2026-10-11):** integrados los 46 commits de `main` (fixes B1–B15, F01). 3
 > conflictos resueltos (2 schedulers + `application.yaml`) + 6 archivos auto-mergeados. **Decisión B9:** se
@@ -923,14 +1461,29 @@ de él; una opción pragmática es que sea el primer "núcleo" detrás del gatew
 > **ES256/JWKS** (DP-03, ver `guia-implementacion-auth.md`), exchanges `serviya.*`, Notificaciones como ejecutor puro).
 > **Implementado (2026-11-09) en `backend/chat-service/`, en Java 21 + Spring Boot** (no Python/FastAPI como decía la
 > guía: ver `backend/chat-service/docs/adr/0002`), con la fase 1 (MVP) completa y probada de punta a punta contra
-> infraestructura real; ruta `/api/chat/**` en el gateway (REST + WebSocket `/api/chat/v1/ws`, puerto 8000). CHAT-1 ya
-> está (el monolito publica los eventos); mientras falte el emisor ES256 real, se prueba con `backend/chat-service/dev/`
-> (emisor de tokens de desarrollo y productor stub de eventos).
+> infraestructura real; ruta `/api/chat/**` en el gateway (REST + WebSocket `/api/chat/v1/ws`, puerto 8000). CHAT-1
+> resuelto (el monolito publica los eventos, declara sus exchanges y hace backfill inicial, ver abajo); mientras falte
+> el emisor ES256 real, se prueba con `backend/chat-service/dev/` (emisor de tokens de desarrollo y productor stub de
+> eventos).
 > **Prerrequisitos que debemos aportar nosotros** (detalle en NOTAS.txt 2026-11-06, CHAT-1..4):
-> - **CHAT-1 [BLOQUEANTE para su MVP]:** el monolito debe **publicar al bus** eventos de dominio de
+> - **CHAT-1 [RESUELTO salvo backfill, 2026-12-13]:** el monolito publica al bus los eventos de dominio de
 >   `requests` (`service_request.created`, `status_changed` en cada transición) y de `users`
->   (`registered/updated/suspended/reactivated/deleted`), con `*_id` `BIGINT`, reutilizando el outbox
->   (M3). Hoy esos eventos **no salen del proceso** (son eventos Spring in-process). + backfill inicial.
+>   (`registered/updated/suspended/reactivated/deleted`), con `*_id` `BIGINT`, vía el outbox (M3,
+>   `ChatEventPublisher` → `DomainEventOutbox`). **Corrección del diagnóstico del 2026-12-14:** el
+>   cableado de aplicación SÍ existía (los servicios ya llamaban a `ChatEventPublisher`); lo que faltaba
+>   era la **topología**: los exchanges `serviya.requests`/`serviya.users` solo los creaba el script
+>   manual `infra/rabbitmq/setup-topology.sh`, que NO está en `docker-compose`, así que en un arranque
+>   normal no existían → el relay publicaba a un exchange inexistente, el confirm fallaba y las filas se
+>   acumulaban en el outbox (por eso `chat_outbox_events_published_total{...message.sent}` quedaba en 0).
+>   **Arreglo:** el monolito ahora declara esos exchanges él mismo (`DomainEventMessagingConfig`, igual
+>   que `serviya.notifications`), así funcionan out-of-the-box. **Backfill inicial HECHO (2026-12-13):**
+>   `ChatBackfillRunner` (en `config`, la raíz de composición, único punto autorizado a orquestar módulos,
+>   llamando solo a sus `api`) reemite al arrancar, una sola vez (marcador en `processed_events`), el
+>   estado actual: perfiles → `user.updated` (`ChatDirectoryBackfillApi`, upsert del directorio) y
+>   solicitudes → `service_request.created` con su estado (`RequestConversationBackfillApi`, abre la
+>   conversación) y usuarios baneados → `user.suspended` (`UserChatBackfillApi`, tras el directorio, que
+>   deja los perfiles ACTIVE, para corregir a los baneados). Idempotente en el chat (upsert por userId /
+>   conversación por solicitud / suspensión por userId); desactivable con `CHAT_BACKFILL_ENABLED=false`.
 > - **CHAT-2 [DEUDA]:** establecer un **sobre de eventos estándar** para todo ServiYa (hoy solo existe
 >   `notification.requested.v1`, con formato propio y cifrado). Encaja con el *schema registry* de §7.5.
 > - **CHAT-3 [frontend]:** cliente WebSocket (reconexión/backoff/sync/estados); no hay base hoy.
@@ -983,12 +1536,20 @@ síncronas (los N+1 de §3.4 se vuelven N+1 de red); sagas sin compensación; so
 
 ## 8. Decisiones abiertas
 
-- **[NUEVO 2026-10-12, CRÍTICO] Bug sistémico de `@Version` (regresión de B10), confirmado en runtime**: 31
-  entidades tienen `@Version` pero ningún dominio lleva la versión; los `update` hacen
-  `repository.save(mapper.toEntity(dominio))` con `version = null` y Hibernate lo rechaza
-  (`PATCH /api/v1/users/me/profile` → 500, "Detached entity … uninitialized version value 'null'"). Ver
-  `documents/microservicios/notifications-service.md` §9.5. Decidir el arreglo (llevar `version` al dominio, o
-  actualizar cargando la entidad gestionada). Además, `GlobalExceptionHandler` no registra las excepciones genéricas.
+- **[2026-10-12 · RESUELTO 2026-11-22 · = B16] Bug sistémico de `@Version` (regresión de B10)**: las entidades
+  tenían `@Version` pero ningún dominio llevaba la versión; los `update` hacían
+  `repository.save(mapper.toEntity(dominio))` con `version = null` y Hibernate lo trataba como entidad nueva →
+  500 ("Detached entity … uninitialized version value 'null'", p. ej. `PATCH /api/v1/users/me/profile`).
+  **Fix 2026-11-22 (opción a, round-trip completo):** se añadió `version` a los **29 agregados de dominio**
+  (`Long` en metrics + reschedule, `Integer` en el resto); MapStruct lo auto-mapea en ambos sentidos (no se
+  tocaron los 28 mappers); el único adapter manual (`CategoryPersistenceAdapter`) ahora copia `version` y usa
+  el builder. Los flujos `update()` mutan el dominio cargado in-place → `version` se preserva; los entity-only
+  (tags, `UserRole`) son insert/delete → `version=null` correcto. **493 tests verdes** + 2 de regresión
+  (`CategoryPersistenceAdapterTest#versionRoundTripsForOptimisticLock_B16`,
+  `UserProfilePersistenceMapperTest#versionRoundTrips_B16`). Desbloquea Fase 8A Slices 2–3.
+  **Pendiente menor (abierto):** `GlobalExceptionHandler` aún no registra las excepciones genéricas; un
+  `@DataJpaTest` real del round-trip (save→load→update + incremento de `version`) reforzaría el lock.
+  Ref: `documents/microservicios/notifications-service.md` §9.5.
 
 - Ubicación/nombre definitivo de este documento (hoy en la raíz del repo).
 - ¿`CLAUDE.md` se reescribe conciso apuntando aquí (recomendado) o se elimina? — pendiente de tu
@@ -1001,7 +1562,7 @@ síncronas (los N+1 de §3.4 se vuelven N+1 de red); sagas sin compensación; so
 - **Frontend — decisiones de diseño pendientes** (de la doc de julio, siguen vigentes):
   - Destino de `AdminFeedbackPage` (`/admin/feedback`): se quitó del menú pero la ruta/página existen
     → reintegrar, fusionar o eliminar.
-  - `RequestServicePage`: cablear el wizard o borrar la ruta muerta `/request-service`.
+  - ~~`RequestServicePage`: cablear el wizard o borrar la ruta muerta~~ **RESUELTO 2026-11-23: borrada** (redundante con `ServiceDetailPage`; ver F4).
   - Comportamiento de las pestañas de rol del login (multi-rol) y destino del logo con sesión activa.
 
 ---

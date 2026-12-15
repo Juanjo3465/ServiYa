@@ -20,8 +20,21 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     hibernate:
-      ddl-auto: update
+      # M25 (cutover 2026-12-14): Flyway gobierna el esquema → Hibernate solo VALIDA (no modifica). El doble
+      # mecanismo (create_database.sql + ddl-auto:update) queda retirado. Override puntual con DDL_AUTO.
+      ddl-auto: ${DDL_AUTO:validate}
     show-sql: false
+  # M25: migraciones versionadas con Flyway, ACTIVADO por defecto. El esquema lo crea V1__baseline.sql
+  # (location db/migration, todos los entornos). Los seeds de DEV viven en db/seed (V2__dev_seed.sql) y solo
+  # se aplican si FLYWAY_LOCATIONS incluye classpath:db/seed (docker-compose lo hace; prod NO).
+  # baseline-on-migrate: una BD NO vacía sin historial de Flyway se marca baselined en V1 (no re-ejecuta V1);
+  # un volumen LIMPIO (BD vacía) aplica V1 (+V2 si la location de seed está). NOTA: migrar un volumen ya
+  # sembrado exige reseed (volumen limpio); ver ESTADO §M25 y [[dev-prod-ops-gotchas]].
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    baseline-on-migrate: true
+    baseline-version: 1
+    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
   data:
     web:
       pageable:
@@ -43,7 +56,7 @@ logging:
   # se inyecta en el patrón, justo tras el nivel, para seguir una petición de punta a punta (gateway ->
   # monolito) por el mismo id. ':-' = vacío si la petición no trae el header.
   pattern:
-    level: "%5p [%X{requestId:-}]"
+    level: "%5p [%X{correlationId:-}]"
 
 server:
   error:
@@ -58,6 +71,20 @@ server:
 app:
   upload:
     dir: ${UPLOAD_DIR:uploads}
+  # M5: backend de almacenamiento de archivos (fotos). 'local' (default) escribe en disco (${app.upload.dir}
+  # servido en /uploads/...); 's3' sube a S3/MinIO (estado compartible entre réplicas). Se cablea un único
+  # adaptador según STORAGE_TYPE (LocalDiskFileStorageAdapter o S3FileStorageAdapter).
+  storage:
+    type: ${STORAGE_TYPE:local}
+    s3:
+      endpoint: ${S3_ENDPOINT:}
+      region: ${S3_REGION:us-east-1}
+      bucket: ${S3_BUCKET:}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
+      # URL pública base para los enlaces devueltos; vacío => <endpoint>/<bucket>.
+      public-url: ${S3_PUBLIC_URL:}
+      path-style: ${S3_PATH_STYLE:true}
   # Redis (contrato §3.3 de documents/redis/). Dos nodos por propósito (ADR-001). Vía B: solo 'coord'
   # se cablea como bean (RedisCoordConfig); 'cache' queda como contrato para la Fase 6.
   redis:
@@ -82,8 +109,9 @@ app:
       username: ${REDIS_CACHE_USER:}
       password: ${REDIS_CACHE_PASSWORD:}
       ssl: ${REDIS_CACHE_SSL:false}
-      timeout: ${REDIS_CACHE_TIMEOUT:1s}
+      timeout: ${REDIS_CACHE_TIMEOUT:300ms}
       connect-timeout: ${REDIS_CACHE_CONNECT_TIMEOUT:2s}
+      key-version: ${REDIS_CACHE_KEY_VERSION:v1}
   # Rate limiting distribuido (deuda #6 / M13). Políticas en config (no en código) para ajustarlas sin
   # recompilar. algorithm: TOKEN_BUCKET (techo global, admite ráfaga) | SLIDING_WINDOW (exacto, sin
   # ráfaga de borde, para auth/costosos). failure-mode: OPEN (deja pasar si Redis cae) | CLOSED (rechaza).
@@ -106,6 +134,9 @@ app:
       profile-photo:     { algorithm: SLIDING_WINDOW, capacity: 10, window: 60m, failure-mode: CLOSED }
       address-verify:    { algorithm: SLIDING_WINDOW, capacity: 20, window: 60m, failure-mode: CLOSED }
       account-security:  { algorithm: SLIDING_WINDOW, capacity: 5, window: 15m, failure-mode: CLOSED }
+      # M27: reenvío del correo de verificación, por usuario autenticado. CLOSED: protege el envío de
+      # correo (coste real + evita usarlo para spamear una bandeja). Pocas al día bastan.
+      verify-email-resend: { algorithm: SLIDING_WINDOW, capacity: 3, window: 60m, failure-mode: CLOSED }
       # --- Nivel 2 (lecturas públicas pesadas), por ip. OPEN.
       search:            { algorithm: SLIDING_WINDOW, capacity: 60, window: 1m, failure-mode: OPEN }
       stats:             { algorithm: SLIDING_WINDOW, capacity: 30, window: 1m, failure-mode: OPEN }
@@ -135,6 +166,18 @@ resilience4j:
         wait-duration-in-open-state: 10s            # abierto: 10s de fail-fast antes de volver a probar
         permitted-number-of-calls-in-half-open-state: 3   # en half-open deja 3 pruebas; si pasan, cierra
         automatic-transition-from-open-to-half-open-enabled: true  # pasa a half-open por tiempo aunque no llegue tráfico
+      # Circuit breaker INDEPENDIENTE para redis-cache (F6-19): nunca comparte estado con redis-coord.
+      redis-cache:
+        register-health-indicator: false
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 300ms
+        slow-call-rate-threshold: 80
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
 
 management:
   # Puerto de management SEPARADO y NO publicado al host (Fase 5): docker-compose solo expone el 8080,
@@ -159,7 +202,7 @@ management:
       # Doble defensa: aunque esté en el puerto no publicado, se mantiene el mínimo de detalle.
       group:
         redis:
-          include: redis
+          include: redis,redisCache
           show-details: when_authorized
 
 # Filtro de palabras (RNF-006): se censuran en todo texto libre antes de persistir
@@ -168,6 +211,13 @@ serviya:
   # Emisión de access tokens ES256 + JWKS (Fase 1, guia-implementacion-auth.md). Las claves se inyectan por
   # entorno (nunca en el repo); el gestor de secretos de prod queda como deuda (P1.1 / D-14).
   security:
+    # M27: politica de fortaleza de contrasena (endurece el antiguo min 8). Configurable sin tocar codigo.
+    password:
+      min-length: ${PASSWORD_MIN_LENGTH:8}
+      require-lowercase: ${PASSWORD_REQUIRE_LOWERCASE:true}
+      require-uppercase: ${PASSWORD_REQUIRE_UPPERCASE:true}
+      require-digit: ${PASSWORD_REQUIRE_DIGIT:true}
+      require-special: ${PASSWORD_REQUIRE_SPECIAL:false}
     jwt:
       private-key: ${JWT_PRIVATE_KEY:}
       public-key: ${JWT_PUBLIC_KEY:}
@@ -208,9 +258,16 @@ serviya:
       poll-interval-ms: ${EVENTS_OUTBOX_POLL_MS:1000}
       batch-size: 100
       confirm-timeout-ms: 5000
+  # Backfill one-shot de CHAT-1: al arrancar reemite perfiles/solicitudes existentes al bus (ver
+  # ChatBackfillRunner). Corre una sola vez (marcador en processed_events). Desactivable por entorno.
+  chat:
+    backfill:
+      enabled: ${CHAT_BACKFILL_ENABLED:true}
   # Por entorno: dev http://localhost:5173/reset-password | docker http://localhost:8081/reset-password
   frontend:
     reset-url: ${FRONTEND_RESET_URL:http://localhost:5173/reset-password}
+    # M27: base del enlace de verificacion de email. Por entorno igual que reset-url.
+    verify-email-url: ${FRONTEND_VERIFY_EMAIL_URL:http://localhost:5173/verify-email}
   password-reset:
     # Ventana de validez del enlace. Corta a proposito: es una credencial que viaja por correo.
     token-ttl-minutes: ${PASSWORD_RESET_TTL_MINUTES:30}
@@ -218,6 +275,12 @@ serviya:
       # Limpieza de tokens caducados. Mantenimiento sin urgencia (la validacion ya los rechaza
       # aunque sigan en la tabla), por eso a diario de madrugada.
       cleanup-expired: ${PASSWORD_RESET_CLEANUP_CRON:0 30 3 * * *}
+  # M27: verificacion de email en el registro.
+  email-verification:
+    # Ventana de validez del enlace (24h: verificar no es tan urgente como un reset de contrasena).
+    token-ttl-minutes: ${EMAIL_VERIFICATION_TTL_MINUTES:1440}
+    cron:
+      cleanup-expired: ${EMAIL_VERIFICATION_CLEANUP_CRON:0 45 3 * * *}
 
 springdoc:
   swagger-ui:

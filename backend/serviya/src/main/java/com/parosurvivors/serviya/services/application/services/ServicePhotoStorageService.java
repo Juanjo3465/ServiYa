@@ -1,35 +1,30 @@
 package com.parosurvivors.serviya.services.application.services;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
+import com.parosurvivors.serviya.shared.storage.application.FileStoragePort;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
+/**
+ * Valida y almacena las fotos del servicio. La escritura/borrado físico se delega en
+ * {@link FileStoragePort} (M5): este servicio conserva la validación, el tope de 15 fotos y la convención
+ * de clave ({@code services/<serviceId>/<uuid>.<ext>}), sin acoplarse al disco local.
+ */
 @Service
 public class ServicePhotoStorageService {
 
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp", "gif");
-    private final Path uploadRoot;
 
-    public ServicePhotoStorageService(@Value("${app.upload.dir:uploads}") String uploadDir) {
-        this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
-        try {
-            Files.createDirectories(this.uploadRoot);
-        } catch (IOException e) {
-            throw new IllegalStateException("No se pudo preparar el directorio de archivos", e);
-        }
+    private final FileStoragePort fileStorage;
+
+    public ServicePhotoStorageService(FileStoragePort fileStorage) {
+        this.fileStorage = fileStorage;
     }
 
     public List<String> storePhotos(Long serviceId, List<MultipartFile> files) {
@@ -42,14 +37,7 @@ public class ServicePhotoStorageService {
                 .toList();
 
         if (validFiles.size() > 15) {
-            throw new IllegalArgumentException("Máximo 15 fotos por servicio");
-        }
-
-        Path serviceDir = uploadRoot.resolve("services").resolve(String.valueOf(serviceId));
-        try {
-            Files.createDirectories(serviceDir);
-        } catch (IOException e) {
-            throw new IllegalStateException("No se pudo crear la carpeta para las fotos del servicio", e);
+            throw new BusinessRuleException("Máximo 15 fotos por servicio");
         }
 
         List<String> storedPaths = new ArrayList<>();
@@ -57,18 +45,12 @@ public class ServicePhotoStorageService {
             String originalName = Optional.ofNullable(file.getOriginalFilename()).orElse("photo");
             String extension = getExtension(originalName);
             if (!isValidImage(file, extension)) {
-                throw new IllegalArgumentException("Solo se permiten archivos de imagen (jpg, jpeg, png, webp, gif)");
+                throw new BusinessRuleException("Solo se permiten archivos de imagen (jpg, jpeg, png, webp, gif)");
             }
 
             String fileName = UUID.randomUUID() + (extension.isBlank() ? "" : "." + extension);
-            Path target = serviceDir.resolve(fileName);
-            try (InputStream inputStream = file.getInputStream()) {
-                Files.copy(inputStream, target, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException e) {
-                throw new IllegalStateException("No se pudo guardar la imagen " + originalName, e);
-            }
-
-            storedPaths.add("/uploads/services/" + serviceId + "/" + fileName);
+            String objectKey = "services/" + serviceId + "/" + fileName;
+            storedPaths.add(fileStorage.store(objectKey, file));
         }
 
         return storedPaths;
@@ -78,20 +60,11 @@ public class ServicePhotoStorageService {
         if (photoPaths == null || photoPaths.isEmpty()) {
             return;
         }
-
         for (String photoPath : photoPaths) {
             if (photoPath == null || photoPath.isBlank()) {
                 continue;
             }
-            String normalizedPath = photoPath.startsWith("/uploads/")
-                    ? photoPath.substring("/uploads/".length())
-                    : photoPath.replaceFirst("^/", "");
-            Path target = uploadRoot.resolve(normalizedPath);
-            try {
-                Files.deleteIfExists(target);
-            } catch (IOException e) {
-                throw new IllegalStateException("No se pudo eliminar la imagen " + photoPath, e);
-            }
+            fileStorage.delete(photoPath);
         }
     }
 

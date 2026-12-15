@@ -11,8 +11,10 @@ import com.parosurvivors.serviya.services.infrastructure.dto.form.UpdateServiceF
 import com.parosurvivors.serviya.services.infrastructure.dto.response.ServiceResponse;
 import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceWebMapper;
 
+import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
+import com.parosurvivors.serviya.shared.security.RequiresVerifiedEmail;
 import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +43,8 @@ public class ServiceController implements ServiceApi {
     @Override
     @PostMapping(value = "/api/v1/services", consumes = {"multipart/form-data"})
     @RateLimit("service-write")
+    @Idempotent
+    @RequiresVerifiedEmail
     public ResponseEntity<ServiceResponse> create(
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "description", required = false) String description,
@@ -125,7 +129,7 @@ public class ServiceController implements ServiceApi {
         }
         if (photos != null && !photos.isEmpty()) {
             if (retainedPhotos.size() + photos.size() > 15) {
-                throw new IllegalArgumentException("Máximo 15 fotos por servicio");
+                throw new com.parosurvivors.serviya.shared.exceptions.BusinessRuleException("Máximo 15 fotos por servicio");
             }
             List<String> savedPaths = photoStorageService.storePhotos(id, photos);
             List<String> finalPhotos = new java.util.ArrayList<>(retainedPhotos);
@@ -205,6 +209,7 @@ public class ServiceController implements ServiceApi {
 
     @Override
     @PostMapping("/api/v1/services/{id}/activate")
+    @Idempotent
     public ResponseEntity<Void> activate(
             @Parameter(description = "ID del servicio") @PathVariable Long id) {
         marketplaceService.activate(id, CurrentUser.id(), CurrentUser.isAdmin());
@@ -213,6 +218,7 @@ public class ServiceController implements ServiceApi {
 
     @Override
     @PostMapping("/api/v1/services/{id}/deactivate")
+    @Idempotent
     public ResponseEntity<Void> deactivate(
             @Parameter(description = "ID del servicio") @PathVariable Long id) {
         marketplaceService.deactivate(id, CurrentUser.id(), CurrentUser.isAdmin());
