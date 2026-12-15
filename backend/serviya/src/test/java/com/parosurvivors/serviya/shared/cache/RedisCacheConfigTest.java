@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.parosurvivors.serviya.profiles.application.dto.result.CoordinatesResult;
 import com.parosurvivors.serviya.profiles.infrastructure.adapters.output.CachedGeocodeResult;
 import com.parosurvivors.serviya.profiles.infrastructure.adapters.output.GeocodingCacheSupport;
+import com.parosurvivors.serviya.profiles.infrastructure.config.ProfilesCacheConfig;
 import com.parosurvivors.serviya.statistics.application.dto.response.PlatformStatsResponse;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -67,7 +68,7 @@ class RedisCacheConfigTest {
 
     private static final List<CacheSpec> SPECS = List.of(
             CacheSpec.of("platform-stats", Duration.ofSeconds(100), PlatformStatsResponse.class),
-            CacheSpec.of(CacheNames.GEOCODING, Duration.ofHours(24), CachedGeocodeResult.class));
+            new ProfilesCacheConfig().geocodingCacheSpec());
 
     @BeforeAll
     static void setUp() {
@@ -263,6 +264,9 @@ class RedisCacheConfigTest {
         CachedGeocodeResult found = CachedGeocodeResult.of(new CoordinatesResult(new BigDecimal("4.6097"), new BigDecimal("-74.0817")));
         geoCache.put(h1, found);
         assertThat(geoCache.get(h1, CachedGeocodeResult.class)).isEqualTo(found);
+        // F6-22: hit exitoso -> ~24h ± 10 % (entre 21h y 27h)
+        Long hitTtlMinutes = rawRedis.getExpire("cache:serviya:v1:geocoding::" + h1, TimeUnit.MINUTES);
+        assertThat(hitTtlMinutes).isNotNull().isBetween(1260L, 1620L);
 
         String missingKey = GeocodingCacheSupport.hashKey("Direccion Inexistente 999", "Nowhere");
         geoCache.put(missingKey, CachedGeocodeResult.notFound());
@@ -270,6 +274,9 @@ class RedisCacheConfigTest {
         assertThat(cachedMissing).isNotNull();
         assertThat(cachedMissing.found()).isFalse();
         assertThat(cachedMissing.coordinates()).isNull();
+        // F6-22: negative caching -> ~15m ± 10 % (entre 13m y 17m, nunca 24h)
+        Long negTtlSeconds = rawRedis.getExpire("cache:serviya:v1:geocoding::" + missingKey, TimeUnit.SECONDS);
+        assertThat(negTtlSeconds).isNotNull().isBetween(780L, 1020L);
     }
 
     @Configuration

@@ -21,4 +21,5 @@ public final class CacheNames {
     public static final String GEOCODING = "geocoding";
 
     public static final String OFFERER_SUMMARY = "offerer-summary";
+    public static final String SERVICE_DETAIL = "service-detail";
 }

@@ -159,7 +159,7 @@ public class RedisCacheConfig implements CachingConfigurer {
                     new Jackson2JsonRedisSerializer<>(cacheMapper, spec.valueType());
             perCache.put(
                     spec.name(),
-                    defaults.entryTtl(jitteredTtl(spec.ttl()))
+                    defaults.entryTtl(jitteredTtl(spec))
                             .serializeValuesWith(
                                     RedisSerializationContext.SerializationPair.fromSerializer(typedSerializer)));
         }
@@ -191,11 +191,18 @@ public class RedisCacheConfig implements CachingConfigurer {
 
     /** TTL con jitter uniforme ±10 % para evitar expiraciones sincronizadas (avalanche). */
     static RedisCacheWriter.TtlFunction jitteredTtl(Duration baseTtl) {
-        return (key, value) -> {
-            long baseMillis = Math.max(100L, baseTtl.toMillis());
-            double factor = 1.0 + ThreadLocalRandom.current().nextDouble(-JITTER_RATIO, JITTER_RATIO);
-            return Duration.ofMillis(Math.max(100L, Math.round(baseMillis * factor)));
-        };
+        return (key, value) -> applyJitter(baseTtl);
+    }
+
+    /** TTL condicional por valor (p. ej. negative caching corto en geocoding, F6-22) con jitter ±10 %. */
+    static RedisCacheWriter.TtlFunction jitteredTtl(CacheSpec spec) {
+        return (key, value) -> applyJitter(spec.resolveTtl(value));
+    }
+
+    private static Duration applyJitter(Duration baseTtl) {
+        long baseMillis = Math.max(100L, baseTtl.toMillis());
+        double factor = 1.0 + ThreadLocalRandom.current().nextDouble(-JITTER_RATIO, JITTER_RATIO);
+        return Duration.ofMillis(Math.max(100L, Math.round(baseMillis * factor)));
     }
 
     /**
