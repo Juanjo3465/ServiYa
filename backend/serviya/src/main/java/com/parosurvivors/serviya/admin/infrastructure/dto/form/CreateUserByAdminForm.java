@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.shared.validation.StrongPassword;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 
 /**
  * Entrada web (Form) para crear un usuario desde el panel admin. POST /api/v1/admin/users.
@@ -17,6 +18,7 @@ public record CreateUserByAdminForm(
         @NotBlank String fullName,
         @NotBlank String role,
         String documentType,
-        String documentNumber,
-        String phone) {
+        // M30: formato (opcionales en alta por admin; validados solo si vienen).
+        @Pattern(regexp = "^$|^[A-Za-z0-9-]{3,30}$", message = "Número de documento inválido") String documentNumber,
+        @Pattern(regexp = "^$|^\\+?[0-9][0-9\\s()-]{5,18}$", message = "Teléfono inválido") String phone) {
 }

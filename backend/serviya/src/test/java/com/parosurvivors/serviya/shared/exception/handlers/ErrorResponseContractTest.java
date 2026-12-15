@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.exceptions.ForbiddenException;
 import com.parosurvivors.serviya.shared.exceptions.UnauthorizedException;
 
@@ -37,6 +38,17 @@ class ErrorResponseContractTest {
         String unauthorized() {
             throw new UnauthorizedException("credenciales invalidas");
         }
+
+        // M30: regla de negocio -> 422; argumento inválido que escapa -> 400.
+        @GetMapping("/contract-error/business-rule")
+        String businessRule() {
+            throw new BusinessRuleException("la franja horaria es inválida");
+        }
+
+        @GetMapping("/contract-error/illegal-argument")
+        String illegalArgument() {
+            throw new IllegalArgumentException("valor de enum desconocido");
+        }
     }
 
     private final MockMvc mvc = MockMvcBuilders
@@ -64,5 +76,26 @@ class ErrorResponseContractTest {
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.correlationId").value("corr-456"));
+    }
+
+    // M30: una regla de negocio incumplida es 422 (semánticamente inválido), no 400.
+    @Test
+    void businessRuleExceptionReturns422WithContract44Body() throws Exception {
+        mvc.perform(get("/contract-error/business-rule").header("X-Request-Id", "corr-789"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.code").value("BUSINESS_RULE"))
+                .andExpect(jsonPath("$.message").exists())
+                .andExpect(jsonPath("$.correlationId").value("corr-789"));
+    }
+
+    // M30: un IllegalArgumentException que escape de una capa interna es 400, nunca 500.
+    @Test
+    void illegalArgumentExceptionReturns400WithContract44Body() throws Exception {
+        mvc.perform(get("/contract-error/illegal-argument").header("X-Request-Id", "corr-abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"))
+                .andExpect(jsonPath("$.correlationId").value("corr-abc"));
     }
 }

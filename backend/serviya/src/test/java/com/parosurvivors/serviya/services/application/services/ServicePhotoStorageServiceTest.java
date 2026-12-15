@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.services.application.services;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.storage.infrastructure.LocalDiskFileStorageAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -97,7 +98,7 @@ class ServicePhotoStorageServiceTest {
         }
 
         assertThatThrownBy(() -> svc.storePhotos(1L, tooMany))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("15");
     }
 
@@ -106,7 +107,7 @@ class ServicePhotoStorageServiceTest {
         ServicePhotoStorageService svc = createService();
 
         assertThatThrownBy(() -> svc.storePhotos(1L, List.of(textFile())))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("imagen");
     }
 

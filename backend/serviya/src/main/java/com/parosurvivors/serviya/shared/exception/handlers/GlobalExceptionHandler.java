@@ -51,9 +51,11 @@ public class GlobalExceptionHandler {
         return build(request, HttpStatus.CONFLICT, "CONFLICT", ex.getMessage());
     }
 
+    // M30: regla de negocio = petición bien formada pero semánticamente inválida -> 422 (no 400, que queda
+    // para sintaxis/formato vía bean validation). Alinea con el doc de diseño/CLAUDE.md ("422 regla de negocio").
     @ExceptionHandler(BusinessRuleException.class)
     public ResponseEntity<ErrorResponse> handleBusinessRule(BusinessRuleException ex, HttpServletRequest request) {
-        return build(request, HttpStatus.BAD_REQUEST, "BUSINESS_RULE", ex.getMessage());
+        return build(request, HttpStatus.UNPROCESSABLE_ENTITY, "BUSINESS_RULE", ex.getMessage());
     }
 
     /** Autenticación fallida (login, baneo, token ausente/ inválido) -> 401. El cliente debe refrescar/reautenticar. */
@@ -81,6 +83,14 @@ public class GlobalExceptionHandler {
                 .map(error -> error.getField() + ": " + error.getDefaultMessage())
                 .collect(Collectors.joining(", "));
         return build(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", message);
+    }
+
+    // M30: red de seguridad. Un IllegalArgumentException que escape de la capa de aplicación (argumento de
+    // entrada inválido, valor de enum desconocido, guardas defensivas de los facades) es un error del CLIENTE,
+    // no un 500. Las reglas de negocio ya usan BusinessRuleException (422); esto cubre el resto como 400.
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ErrorResponse> handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest request) {
+        return build(request, HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", ex.getMessage());
     }
 
     @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)

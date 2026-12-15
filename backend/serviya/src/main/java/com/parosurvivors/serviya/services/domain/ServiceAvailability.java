@@ -2,6 +2,7 @@ package com.parosurvivors.serviya.services.domain;
 
 import java.time.LocalTime;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import jakarta.persistence.PrePersist;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -27,7 +28,7 @@ public class ServiceAvailability {
 
     public static void checkServiceWeekDay(Integer weekDay) {
         if (!(weekDay >= 1 && weekDay <= 7)) {
-            throw new IllegalArgumentException("Service is not available on this day");
+            throw new BusinessRuleException("Service is not available on this day");
         }
     }
     

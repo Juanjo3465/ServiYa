@@ -129,7 +129,7 @@ public class ServiceController implements ServiceApi {
         }
         if (photos != null && !photos.isEmpty()) {
             if (retainedPhotos.size() + photos.size() > 15) {
-                throw new IllegalArgumentException("Máximo 15 fotos por servicio");
+                throw new com.parosurvivors.serviya.shared.exceptions.BusinessRuleException("Máximo 15 fotos por servicio");
             }
             List<String> savedPaths = photoStorageService.storePhotos(id, photos);
             List<String> finalPhotos = new java.util.ArrayList<>(retainedPhotos);

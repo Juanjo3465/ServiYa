@@ -3,6 +3,7 @@ package com.parosurvivors.serviya.services.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import org.junit.jupiter.api.Test;
 
 class ServiceAvailabilityTest {
@@ -20,14 +21,14 @@ class ServiceAvailabilityTest {
     @Test
     void checkServiceWeekDayThrowsOnInvalidLow() {
         assertThatThrownBy(() -> ServiceAvailability.checkServiceWeekDay(0))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("not available");
     }
 
     @Test
     void checkServiceWeekDayThrowsOnInvalidHigh() {
         assertThatThrownBy(() -> ServiceAvailability.checkServiceWeekDay(8))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("not available");
     }
 }

@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.notifications.api.Channel;
 import com.parosurvivors.serviya.notifications.api.NotificationCommand;
 import com.parosurvivors.serviya.notifications.api.NotificationCommandApi;
 import com.parosurvivors.serviya.shared.events.application.ChatEventPublisher;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.exceptions.InvalidStateException;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.users.application.dto.command.ChangeEmailCommand;
@@ -62,7 +63,7 @@ public class UserService implements UserServicePort {
             .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + command.userId()));
         
         if(!passwordEncoder.matches(command.currentPassword(), user.getPasswordHash())) {
-            throw new IllegalArgumentException("Current password is incorrect");
+            throw new BusinessRuleException("Current password is incorrect");
         }
         user.changePassword(passwordEncoder.encode(command.newPassword()));
         userPersistencePort.update(user);

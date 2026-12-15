@@ -5,7 +5,7 @@ import com.parosurvivors.serviya.profiles.infrastructure.adapters.input.api.Offe
 import com.parosurvivors.serviya.profiles.infrastructure.dto.form.AvailabilitySlotForm;
 import com.parosurvivors.serviya.profiles.infrastructure.dto.response.AvailabilitySlotResponse;
 import com.parosurvivors.serviya.profiles.infrastructure.mappers.OffererAvailabilityWebMapper;
-//import jakarta.validation.Valid;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -43,7 +43,7 @@ public class OffererAvailabilityController implements OffererAvailabilityApi {
 
     @Override
     @PutMapping
-    public ResponseEntity<Void> setSchedule(@RequestBody List<AvailabilitySlotForm> slots) {
+    public ResponseEntity<Void> setSchedule(@Valid @RequestBody List<@Valid AvailabilitySlotForm> slots) {
         offererAvailabilityService.setSchedule(currentUserId(), mapper.toCommands(slots));
         return ResponseEntity.noContent().build();
     }

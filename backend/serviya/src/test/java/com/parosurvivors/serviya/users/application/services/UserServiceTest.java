@@ -7,6 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.users.application.dto.command.ChangePasswordCommand;
 import com.parosurvivors.serviya.users.application.ports.input.SessionRevocationServicePort;
@@ -88,7 +89,7 @@ class UserServiceTest {
         when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(false);
 
         assertThatThrownBy(() -> service.changePassword(command()))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(BusinessRuleException.class);
 
         verify(sessionRevocationService, never()).revokeAllSessions(any());
     }
@@ -109,7 +110,7 @@ class UserServiceTest {
         when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(false);
 
         assertThatThrownBy(() -> service.changePassword(command()))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(BusinessRuleException.class);
 
         verify(userPersistencePort, never()).update(any());
     }
@@ -120,7 +121,7 @@ class UserServiceTest {
         when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(false);
 
         assertThatThrownBy(() -> service.changePassword(command()))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(BusinessRuleException.class);
 
         verify(passwordEncoder, never()).encode(NEW_PASSWORD);
         verify(userPersistencePort, never()).update(any());
