@@ -12,9 +12,6 @@ import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import com.parosurvivors.serviya.shared.exception.handlers.RestAccessErrorHandler;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtAudienceValidator;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtKeys;
-import com.parosurvivors.serviya.users.infrastructure.security.JwtProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -58,8 +55,8 @@ import org.springframework.security.web.SecurityFilterChain;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final JwtKeys jwtKeys;
-    private final JwtProperties jwtProperties;
+    private final ResourceServerJwtKeys jwtKeys;
+    private final ResourceServerJwtProperties jwtProperties;
     private final RestAccessErrorHandler restAccessErrorHandler;
 
     @Bean

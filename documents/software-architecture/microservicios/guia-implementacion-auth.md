@@ -660,7 +660,7 @@ _(completar durante la implementación)_
 
 ---
 
-### Fase 8A — separación SIN separar BD (primer corte, en curso desde 2026-11-10)
+### Fase 8A — separación SIN separar BD (primer corte, COMPLETADA 2026-12-15)
 
 **Decisión del usuario (2026-11-10):** empezar la separación de identidad **antes** de Fase 7 y **sin separar
 la base de datos**. Es un corte incremental que levanta el servicio de identidad como deployable propio
@@ -719,9 +719,14 @@ para garantizar que Flyway ya aplicó `V1..V5` antes de `ddl-auto: validate` (I8
   (lecturas por BD compartida, Estrategia B). Verificado: `identity-service` 29/29 (incl. `AdminActionGuardTest` y
   `UserCommandServiceTest`), `serviya` 32/32 (incl. `AdminActionGuardTest`, `ModuleBoundaryTest`, `UserApiFacadeTest`,
   `SecurityAuthorizationTest`).
-- [ ] **Slice 4 — monolito resource server puro.** Desacoplar `config/SecurityConfig` de
-  `users.infrastructure.security.*` (copia propia de verificación en el monolito). `compose` + gateway
-  cableados; e2e desde cero.
+- [x] **Slice 4 — monolito resource server puro** (2026-12-15). Desacoplado `config/SecurityConfig` de
+  `users.infrastructure.security.*` mediante `ResourceServerJwtProperties`, `ResourceServerJwtKeys` (solo clave
+  pública ES256, sin `JWT_PRIVATE_KEY`) y `config.JwtAudienceValidator`. Retirados `users/.../JwtKeys`,
+  `JwtAudienceValidator` y `JwtKeysTest`. Añadida regla ArchUnit `securityConfigMustNotDependOnUsersModule` en
+  `ModuleBoundaryTest`. `docker-compose.yml`, `k8s/apps/` y `api-gateway` completamente cableados (con
+  `X-Internal-Secret` en `/internal/**` y `/internal/** → denyAll()` en el gateway). Verificado: `identity-service`
+  42/42 (incl. Testcontainers `redis:8.2.10-alpine` con ACL `svc-identity-coord` + SCC `JwksTest` & `AuthTest`),
+  `api-gateway` 124/124 + stub-runner 1/1, `serviya` 38/38 (incl. ArchUnit 10/10).
 
 **Lo que NO hace 8A (queda para 8B = la Fase 8 "clásica" de abajo):** BD propia de identidad, quitar FKs,
 réplica de lectura por eventos, outbox de eventos de identidad, migración de datos y los bloqueantes P8.1–P8.8.

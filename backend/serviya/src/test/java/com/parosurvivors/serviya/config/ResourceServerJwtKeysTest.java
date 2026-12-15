@@ -1,22 +1,28 @@
-package com.parosurvivors.serviya.users.infrastructure.security;
+package com.parosurvivors.serviya.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.parosurvivors.serviya.users.infrastructure.security.JwtTestSupport;
 import java.security.interfaces.ECPublicKey;
 import org.junit.jupiter.api.Test;
 
 /**
- * Fail-fast de la clave pública ES256 en el monolito (Fase 8A Slice 2 / I8A-08):
- * el monolito solo necesita {@code JWT_PUBLIC_KEY} + {@code JWT_KEY_ID} (NO exige {@code JWT_PRIVATE_KEY}).
+ * Fail-fast de {@link ResourceServerJwtKeys} en el monolito como resource server puro (Fase 8A Slice 4):
+ * solo carga {@code JWT_PUBLIC_KEY} + {@code JWT_KEY_ID}, desacoplado de {@code users}.
  */
-class JwtKeysTest {
+class ResourceServerJwtKeysTest {
+
+    private static ResourceServerJwtProperties validProps() {
+        ResourceServerJwtProperties p = new ResourceServerJwtProperties();
+        p.setPublicKey(JwtTestSupport.PUBLIC_KEY);
+        p.setKeyId(JwtTestSupport.KEY_ID);
+        return p;
+    }
 
     @Test
-    void loadsValidP256PublicKeyWithoutPrivateKey() {
-        JwtProperties props = JwtTestSupport.properties();
-        props.setPrivateKey(null);
-        JwtKeys keys = new JwtKeys(props);
+    void loadsValidP256PublicKey() {
+        ResourceServerJwtKeys keys = new ResourceServerJwtKeys(validProps());
 
         assertThat(keys.publicKey()).isInstanceOf(ECPublicKey.class);
         assertThat(keys.publicKey().getParams().getCurve().getField().getFieldSize()).isEqualTo(256);
@@ -25,30 +31,30 @@ class JwtKeysTest {
 
     @Test
     void failsFastWhenPublicKeyMissing() {
-        JwtProperties props = JwtTestSupport.properties();
+        ResourceServerJwtProperties props = validProps();
         props.setPublicKey("   ");
 
-        assertThatThrownBy(() -> new JwtKeys(props))
+        assertThatThrownBy(() -> new ResourceServerJwtKeys(props))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("JWT_PUBLIC_KEY");
     }
 
     @Test
     void failsFastWhenKeyIdBlank() {
-        JwtProperties props = JwtTestSupport.properties();
+        ResourceServerJwtProperties props = validProps();
         props.setKeyId("  ");
 
-        assertThatThrownBy(() -> new JwtKeys(props))
+        assertThatThrownBy(() -> new ResourceServerJwtKeys(props))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("JWT_KEY_ID");
     }
 
     @Test
     void failsFastWhenPublicKeyIsNotValidBase64() {
-        JwtProperties props = JwtTestSupport.properties();
+        ResourceServerJwtProperties props = validProps();
         props.setPublicKey("###-not-base64-###");
 
-        assertThatThrownBy(() -> new JwtKeys(props))
+        assertThatThrownBy(() -> new ResourceServerJwtKeys(props))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("JWT_PUBLIC_KEY");
     }

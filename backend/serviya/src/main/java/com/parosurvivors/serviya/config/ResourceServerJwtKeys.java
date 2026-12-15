@@ -1,4 +1,4 @@
-package com.parosurvivors.serviya.users.infrastructure.security;
+package com.parosurvivors.serviya.config;
 
 import java.security.KeyFactory;
 import java.security.interfaces.ECPublicKey;
@@ -7,19 +7,19 @@ import java.util.Base64;
 import org.springframework.stereotype.Component;
 
 /**
- * Carga la clave pública EC P-256 en el monolito como resource server (Fase 8A Slice 2 / I8A-08).
- * Desde Slice 2, el monolito ya NO posee ni carga {@code JWT_PRIVATE_KEY}; SOLO {@code identity-service}
- * firma access tokens ES256. (En Slice 4 esta verificación se desacoplará del paquete {@code users}.)
+ * Carga la clave pública EC P-256 en el monolito como <b>resource server puro</b> (Fase 8A — Slice 4).
+ * Vive en {@code config} (desacoplado de {@code users.infrastructure.security.*}): solo carga
+ * {@code JWT_PUBLIC_KEY} + {@code JWT_KEY_ID} (fail-fast) y nunca toca {@code JWT_PRIVATE_KEY}.
  */
 @Component
-public class JwtKeys {
+public class ResourceServerJwtKeys {
 
     private static final int P256_FIELD_SIZE = 256;
 
     private final ECPublicKey publicKey;
     private final String keyId;
 
-    public JwtKeys(JwtProperties properties) {
+    public ResourceServerJwtKeys(ResourceServerJwtProperties properties) {
         this.publicKey = loadPublicKey(properties.getPublicKey());
         this.keyId = requireKeyId(properties.getKeyId());
     }

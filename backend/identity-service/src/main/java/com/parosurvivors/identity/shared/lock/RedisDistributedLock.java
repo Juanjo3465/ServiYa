@@ -35,7 +35,7 @@ public class RedisDistributedLock implements DistributedLock {
 
     private static DefaultRedisScript<Long> loadReleaseScript() {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setScriptSource(new ResourceScriptSource(new ClassPathResource("redis-scripts/lock-release.lua")));
+        script.setScriptSource(new ResourceScriptSource(new ClassPathResource("redis-scripts/lock_release.lua")));
         script.setResultType(Long.class);
         return script;
     }

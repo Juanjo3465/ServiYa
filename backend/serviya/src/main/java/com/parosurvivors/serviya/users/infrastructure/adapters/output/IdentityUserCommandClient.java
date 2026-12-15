@@ -298,6 +298,9 @@ public class IdentityUserCommandClient implements UserCommandApi {
     /** S3-01: extrae el campo {@code message} del JSON {@code ErrorResponse} (fallback a texto plano). */
     static RuntimeException translate(HttpClientErrorException ex, ObjectMapper mapper) {
         String msg = extractMessage(ex.getResponseBodyAsString(), mapper);
+        if (ex.getStatusCode() == HttpStatus.BAD_REQUEST) {
+            return new IllegalArgumentException(msg.isBlank() ? "Datos de entrada inválidos" : msg);
+        }
         if (ex.getStatusCode() == HttpStatus.NOT_FOUND) {
             return new ResourceNotFoundException(msg.isBlank() ? "Recurso no encontrado en identity-service" : msg);
         }

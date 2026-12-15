@@ -1,4 +1,4 @@
-package com.parosurvivors.serviya.users.infrastructure.security;
+package com.parosurvivors.serviya.config;
 
 import java.util.List;
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -6,11 +6,7 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 
-/**
- * Valida el claim {@code aud} del access token (contrato 4.1) en el monolito como resource server (Fase 4).
- * Spring valida {@code iss} y los timestamps de serie, pero no la audiencia. Misma lógica que el validador
- * del gateway; se duplica (módulo distinto) a propósito.
- */
+/** Valida el claim {@code aud} del access token (contrato 4.1) en el monolito como resource server puro (Slice 4). */
 public class JwtAudienceValidator implements OAuth2TokenValidator<Jwt> {
 
     private final String expectedAudience;

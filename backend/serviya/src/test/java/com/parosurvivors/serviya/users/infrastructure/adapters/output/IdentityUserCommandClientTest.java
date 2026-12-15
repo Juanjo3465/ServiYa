@@ -48,6 +48,18 @@ class IdentityUserCommandClientTest {
     }
 
     @Test
+    void translates400ValidationErrorToIllegalArgumentException() {
+        String json400 = "{\"status\":400,\"code\":\"VALIDATION_FAILED\",\"message\":\"password: debe contener un dígito\"}";
+        HttpClientErrorException ex400 = HttpClientErrorException.create(
+                HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY,
+                json400.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+
+        assertThat(IdentityUserCommandClient.translate(ex400, mapper))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("password: debe contener un dígito");
+    }
+
+    @Test
     void fallsBackToPlainBodyWhenResponseIsNotJson() {
         HttpClientErrorException ex = HttpClientErrorException.create(
                 HttpStatus.CONFLICT, "Conflict", HttpHeaders.EMPTY,

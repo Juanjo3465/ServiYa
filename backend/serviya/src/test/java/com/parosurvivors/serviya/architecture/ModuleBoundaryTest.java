@@ -111,6 +111,15 @@ public class ModuleBoundaryTest {
     }
 
     @Test
+    void securityConfigMustNotDependOnUsersModule() {
+        noClasses()
+                .that().haveSimpleName("SecurityConfig")
+                .should().dependOnClassesThat().resideInAPackage("..serviya.users..")
+                .because("Fase 8A Slice 4: el monolito es resource server puro y SecurityConfig no debe acoplarse a users")
+                .check(CLASSES);
+    }
+
+    @Test
     void apiPackagesMustBePure() {
         modulesMustExposePureApis().check(CLASSES);
     }
