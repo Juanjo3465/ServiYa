@@ -29,6 +29,26 @@ services:
     networks: [redis-net]
     # SIN "ports:" — Redis no se expone fuera de la red interna
 
+  # Observabilidad de redis-coord (Fase 5, D-18): exporta métricas INFO/CLIENT/SLOWLOG/MEMORY en :9121/metrics
+  # usando el usuario ACL de solo lectura `monitor`. Sin puertos publicados al host: solo Prometheus (conectado
+  # a serviya-redis-net en docker-compose.yml) lo scrapea.
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.66.0-alpine
+    container_name: serviya-redis-exporter
+    depends_on:
+      redis-coord:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: redis://redis-coord:6379
+      REDIS_USER: monitor
+      REDIS_PASSWORD: ${REDIS_MONITOR_PASSWORD}
+    mem_limit: 128m
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    networks: [redis-net]
+    # SIN "ports:" — solo alcanzable desde Prometheus por la red interna serviya-redis-net
+
   # Con Redis presente, notifications-service activa su sondeo de disponibilidad (modo degradado D-07/1a:
   # si redis-coord cae, difiere los correos). Definición PARCIAL: se fusiona con la del compose raíz.
   notifications-service:

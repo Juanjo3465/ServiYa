@@ -88,7 +88,7 @@ Each decision must be documented as an ADR (*Architecture Decision Record*) in `
 | D-15 | TLS | Optional on a single-host Docker network; **mandatory** between hosts or in the cloud | DECIDED | 7 |
 | D-16 | High availability strategy | Stage 1: single node + backups. Stage 2: replica + Sentinel. Stage 3: Cluster or managed service | PENDING (define target SLA) | 8 |
 | D-17 | Future deployment target | Own server vs managed service (ElastiCache/MemoryDB, Azure Managed Redis, Memorystore, Redis Cloud) | PENDING | 8 |
-| D-18 | Observability stack | Actuator + Micrometer + Prometheus + Grafana + `redis_exporter` | RECOMMENDED | 5 |
+| D-18 | Observability stack | Actuator + Micrometer + Prometheus + Grafana + `redis_exporter` | **DECIDED** — integrated with existing Prometheus/Grafana stack (2026-12-14) | 5 ✅ |
 
 ### 2.1 Adoption in ServiYa — decisions and deferrals (Phase 0, 2026-10-10)
 
@@ -135,7 +135,7 @@ respecting the conventions of §3 but without deploying yet what is not used:
 | `redis-cache` instance (container) | Phase 6 | Idle today; the config contract §3.3 is created now |
 | ~~Distributed rate limiting (debt #6 / M13)~~ | ✅ Phase 3 (2026-10-11) | **DONE.** `RateLimiter` on `redis-coord` (2 Lua algorithms); Bucket4j removed. Minor pending: annotate `@RateLimit` on search/report-create/account-security (policies already defined) |
 | Resilience (timeouts, circuit breaker, failure modes) | Phase 4 | D-07 / D-08 |
-| Observability (Micrometer/Prometheus/Grafana/`redis_exporter`) | Phase 5 | D-18 |
+| ~~Observability (Micrometer/Prometheus/Grafana/`redis_exporter`)~~ | ✅ Phase 5 (2026-12-14) | **DONE (D-18).** `redis-exporter` (`monitor` ACL) + Prometheus scrape + 7 Redis alert rules (`serviya-redis`) + Grafana dashboard (`serviya-redis.json`) + `redis.lock.held` timer |
 | Cache (M34) + JSON serialization | Phase 6 | D-10 / D-12 / D-13 |
 | TLS, prod secret manager, backups, host tuning, runbooks | Phase 7 | D-14 / D-15 |
 | Actuator on a separate management port (not published to the host) | Phase 7 | Today health runs on the public 8080; in Phase 1 `show-details: when_authorized` was already set in the `redis` group to avoid leaking details. Prod: own `management.server.port` + no `ports:` in compose |
@@ -652,27 +652,29 @@ on recovery, 429 applies again. Bucket4j removed from the `pom`.
 | Lost locks | `redis.lock.renew{result=lost}` > 0 |
 
 **Acceptance criteria:**
-- [ ] Tests run in CI. *(there is no CI pipeline in the repo yet; tests run locally with Testcontainers.)*
-- [ ] Dashboard with memory, ops/s, latency, clients, evictions, rate limit decisions, and locks.
-- [ ] Alerts configured and tested at least once.
+- [x] Tests run in CI. *(`.github/workflows/ci.yml` runs `mvn test` on `ubuntu-latest` with Docker/Testcontainers across all backend modules.)*
+- [x] Dashboard with memory, ops/s, latency, clients, evictions, rate limit decisions, and locks. *(`documents/microservicios/observability/dashboards/serviya-redis.json`, auto-provisioned in Grafana.)*
+- [x] Alerts configured and tested at least once. *(7 rules in group `serviya-redis` inside `documents/software-architecture/microservicios/observability/prometheus-alerts.yml`, validated with `promtool` and loaded in Prometheus alongside `RedisCoordBreakerOpen`.)*
 
-**DONE — partial, slice A (2026-10-11): application-side observability + tests.**
-- **Metrics exposed** at `/actuator/prometheus` (dependency `micrometer-registry-prometheus`), served on a
-  **separate management port (9090) NOT published to the host** (only reachable on the internal network; it brings forward
-  part of Phase 7). Available metrics: `ratelimit.decision{policy,result}`,
-  `resilience4j.circuitbreaker.*` (state/calls/slow) and **new** `redis.lock.acquire{resource,result}`,
-  `redis.lock.renew{resource,result}`, and `redis.lock.release{resource,result}` — full lock lifecycle:
-  `acquire`=acquired/busy/error, `renew`=ok/lost/error, `release`=released/lost/error
-  (`result=lost` in renew/release → lost-lock alert).
-- **Tests**: Lua contract + concurrency already covered (lock 7 tests: exclusion, concurrency, ownership
-  of release/renew, monotonic fencing, fail-closed, **metrics**; limiter 7). `redis:8.2-alpine` image
-  = the prod one.
-
-**DEFERRED to Phase 7 (external observability / monitoring infra):** `redis_exporter` (Redis user
-`monitor`, **D-18**), **Prometheus** container (scraper for the already existing endpoint), **Grafana** +
-dashboards, and the **alerts** from the table. It is ops infra that pays off with a real host/deployment; it **does not
-generate rework** (Prometheus only points to the already exposed `/actuator/prometheus`). Also pending: CI
-that runs the tests, and Toxiproxy (optional) for latency injection.
+**DONE (2026-10-11 Slice A + 2026-12-14 full integration):**
+- **Application-side metrics** exposed at `/actuator/prometheus` (`micrometer-registry-prometheus`) on a
+  **separate management port (9090) NOT published to the host** (only reachable on the internal network; brings forward
+  part of Phase 7): `ratelimit.decision{policy,result}` (and `gateway_ratelimit_decision_total` in gateway),
+  `resilience4j.circuitbreaker.*`, `redis.lock.acquire{resource,result}`, `redis.lock.renew{resource,result}`,
+  `redis.lock.release{resource,result}`, and **`redis.lock.held{resource}`** (`Timer` measuring lock hold duration).
+- **External observability (D-18, integrated without duplication):**
+  - `redis-exporter` (`oliver006/redis_exporter:v1.66.0-alpine`, `read_only: true`, no published ports) added to
+    `infra/redis/docker-compose.redis.yml` using the least-privilege ACL user `monitor` (verified 0 denied commands in `ACL LOG`).
+  - Existing Prometheus (`docker-compose.yml`, connected to `default` + `redis-net`) scrapes `redis-exporter:9121`
+    via `documents/microservicios/observability/prometheus.yml` (`job=redis-coord`, `redis_up=1` verified live).
+  - Existing alert file `documents/software-architecture/microservicios/observability/prometheus-alerts.yml` (mount path
+    fixed in `docker-compose.yml`) extended with group `serviya-redis` (7 rules covering memory >80%, evictions >0,
+    OOM errors, latency >50ms, rejected connections, instance down, and lost locks).
+  - Grafana dashboard `documents/microservicios/observability/dashboards/serviya-redis.json` auto-provisioned alongside
+    existing platform/auth/chat dashboards.
+- **Tests:** Lua contract + concurrency + metrics covered (`RedisDistributedLockTest` 7 tests incl. `redis.lock.held`,
+  `RedisRateLimiterTest` 8 tests incl. `ratelimit.decision` allowed/rejected/error_open/error_closed, plus gateway and
+  chat Redis tests) on `redis:8.2-alpine` and executed in CI. *(Toxiproxy latency injection remains optional.)*
 
 ---
 

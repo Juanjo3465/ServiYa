@@ -186,14 +186,42 @@ class RedisRateLimiterTest {
         try {
             StringRedisTemplate deadTpl = new StringRedisTemplate(dead);
             deadTpl.afterPropertiesSet();
-            RedisRateLimiter limiter = limiterWith(deadTpl, Map.of(
+            SimpleMeterRegistry failRegistry = new SimpleMeterRegistry();
+            RateLimitProperties failProps = new RateLimitProperties();
+            failProps.setEnabled(true);
+            failProps.setPolicies(Map.of(
                     "open", policy(Algorithm.SLIDING_WINDOW, 5, Duration.ofMinutes(1), 0, FailureMode.OPEN),
                     "closed", policy(Algorithm.SLIDING_WINDOW, 5, Duration.ofMinutes(1), 0, FailureMode.CLOSED)));
+            RedisRateLimiter limiter = new RedisRateLimiter(
+                    deadTpl, failProps, failRegistry, CircuitBreakerRegistry.ofDefaults());
 
             assertThat(limiter.tryConsume("open", "ip", "x").allowed()).isTrue();    // OPEN deja pasar
             assertThat(limiter.tryConsume("closed", "ip", "x").allowed()).isFalse(); // CLOSED rechaza
+            assertThat(failRegistry.get("ratelimit.decision").tag("policy", "open").tag("result", "error_open").counter().count())
+                    .isEqualTo(1.0);
+            assertThat(failRegistry.get("ratelimit.decision").tag("policy", "closed").tag("result", "error_closed").counter().count())
+                    .isEqualTo(1.0);
         } finally {
             dead.destroy();
         }
+    }
+
+    @Test
+    void emiteMetricasDeDecisionAllowedYRejected() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        RateLimitProperties props = new RateLimitProperties();
+        props.setEnabled(true);
+        props.setPolicies(Map.of(
+                "m-sw", policy(Algorithm.SLIDING_WINDOW, 2, Duration.ofMinutes(1), 0, FailureMode.CLOSED)));
+        RedisRateLimiter limiter = new RedisRateLimiter(redis, props, registry, CircuitBreakerRegistry.ofDefaults());
+
+        assertThat(limiter.tryConsume("m-sw", "ip", "metrics-1").allowed()).isTrue();
+        assertThat(limiter.tryConsume("m-sw", "ip", "metrics-1").allowed()).isTrue();
+        assertThat(limiter.tryConsume("m-sw", "ip", "metrics-1").allowed()).isFalse();
+
+        assertThat(registry.get("ratelimit.decision").tag("policy", "m-sw").tag("result", "allowed").counter().count())
+                .isEqualTo(2.0);
+        assertThat(registry.get("ratelimit.decision").tag("policy", "m-sw").tag("result", "rejected").counter().count())
+                .isEqualTo(1.0);
     }
 }

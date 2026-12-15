@@ -1,0 +1,209 @@
+{
+  "uid": "serviya-redis",
+  "title": "ServiYa — Redis Coord (Fase 5)",
+  "tags": ["serviya", "redis", "fase5"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": { "list": [] },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Estado redis-coord (UP/DOWN)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        { "refId": "A", "expr": "redis_up{job=\"redis-coord\"}", "legendFormat": "redis-coord" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Memoria usada vs maxmemory (%)",
+      "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.7 },
+              { "color": "red", "value": 0.8 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "showThresholdLabels": false, "showThresholdMarkers": true },
+      "targets": [
+        { "refId": "A", "expr": "redis_memory_used_bytes{job=\"redis-coord\"} / redis_memory_max_bytes{job=\"redis-coord\"}", "legendFormat": "uso" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Evictions & Errores OOM (deben ser 0)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        { "refId": "A", "expr": "redis_evicted_keys_total{job=\"redis-coord\"}", "legendFormat": "evicted_keys" },
+        { "refId": "B", "expr": "sum(redis_errors_total{job=\"redis-coord\",err=\"OOM\"}) or vector(0)", "legendFormat": "oom_errors" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Circuit Breaker redis-coord (OPEN = 1)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "OK", "color": "green" }, "1": { "text": "OPEN", "color": "red" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        { "refId": "A", "expr": "resilience4j_circuitbreaker_state{name=\"redis-coord\",state=\"open\"}", "legendFormat": "{{service}}" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Memoria Redis (used vs RSS vs maxmemory)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "redis_memory_used_bytes{job=\"redis-coord\"}", "legendFormat": "used_memory" },
+        { "refId": "B", "expr": "redis_memory_used_rss_bytes{job=\"redis-coord\"}", "legendFormat": "rss" },
+        { "refId": "C", "expr": "redis_memory_max_bytes{job=\"redis-coord\"}", "legendFormat": "maxmemory" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Operaciones por segundo (ops/s) — total y top comandos",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "ops", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "rate(redis_commands_processed_total{job=\"redis-coord\"}[5m])", "legendFormat": "total ops/s" },
+        { "refId": "B", "expr": "topk(8, rate(redis_commands_total{job=\"redis-coord\"}[5m]))", "legendFormat": "{{cmd}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Latencia media de comandos Redis (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(redis_commands_duration_seconds_total{job=\"redis-coord\"}[5m])) / clamp_min(sum(rate(redis_commands_total{job=\"redis-coord\"}[5m])), 1e-9)",
+          "legendFormat": "media global"
+        },
+        {
+          "refId": "B",
+          "expr": "topk(5, rate(redis_commands_duration_seconds_total{job=\"redis-coord\"}[5m]) / clamp_min(rate(redis_commands_total{job=\"redis-coord\"}[5m]), 1e-9))",
+          "legendFormat": "{{cmd}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Clientes conectados y conexiones rechazadas",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "redis_connected_clients{job=\"redis-coord\"}", "legendFormat": "connected_clients" },
+        { "refId": "B", "expr": "redis_blocked_clients{job=\"redis-coord\"}", "legendFormat": "blocked_clients" },
+        { "refId": "C", "expr": "increase(redis_rejected_connections_total{job=\"redis-coord\"}[5m])", "legendFormat": "rejected (5m)" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Rate Limiting — decisiones por política y resultado (rate/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (policy, result) (rate(ratelimit_decision_total[5m]))", "legendFormat": "monolith {{policy}} ({{result}})" },
+        { "refId": "B", "expr": "sum by (decision, outcome) (rate(gateway_ratelimit_decision_total[5m]))", "legendFormat": "gateway {{decision}}{{outcome}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Locks distribuidos — acquire / renew / release (5m)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "sum by (resource, result) (increase(redis_lock_acquire_total[5m]))", "legendFormat": "acquire {{resource}} ({{result}})" },
+        { "refId": "B", "expr": "sum by (resource, result) (increase(redis_lock_renew_total[5m]))", "legendFormat": "renew {{resource}} ({{result}})" },
+        { "refId": "C", "expr": "sum by (resource, result) (increase(redis_lock_release_total[5m]))", "legendFormat": "release {{resource}} ({{result}})" }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Duración de locks sostenidos (redis_lock_held_seconds — media y máx)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 29 },
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "drawStyle": "line", "fillOpacity": 10 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(redis_lock_held_seconds_sum[5m]) / clamp_min(rate(redis_lock_held_seconds_count[5m]), 1e-9)",
+          "legendFormat": "media {{resource}}"
+        },
+        {
+          "refId": "B",
+          "expr": "redis_lock_held_seconds_max",
+          "legendFormat": "máx {{resource}}"
+        }
+      ]
+    }
+  ]
+}

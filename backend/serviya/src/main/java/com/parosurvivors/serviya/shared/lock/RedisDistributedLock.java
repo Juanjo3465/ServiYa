@@ -4,11 +4,13 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -81,7 +83,7 @@ public class RedisDistributedLock implements DistributedLock {
                     () -> redis.execute(ACQUIRE, List.of(lockKey(resource)), token, ttlMillis));
             if (result != null && result == 1L) {
                 metric("redis.lock.acquire", resource, "acquired");
-                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.empty()));
+                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.empty(), Timer.start(meterRegistry)));
             }
             metric("redis.lock.acquire", resource, "busy");
             log.trace("Lock '{}' ocupado; otra instancia lo tiene", resource);
@@ -103,7 +105,7 @@ public class RedisDistributedLock implements DistributedLock {
                     () -> redis.execute(ACQUIRE_FENCED, List.of(lockKey(resource), fenceKey(resource)), token, ttlMillis));
             if (fencing != null && fencing > 0L) {
                 metric("redis.lock.acquire", resource, "acquired");
-                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.of(fencing)));
+                return Optional.of(new RedisLockHandle(resource, token, OptionalLong.of(fencing), Timer.start(meterRegistry)));
             }
             metric("redis.lock.acquire", resource, "busy");
             log.trace("Lock '{}' ocupado; otra instancia lo tiene", resource);
@@ -152,11 +154,14 @@ public class RedisDistributedLock implements DistributedLock {
         private final String resource;
         private final String token;
         private final OptionalLong fencingToken;
+        private final Timer.Sample heldSample;
+        private final AtomicBoolean heldRecorded = new AtomicBoolean(false);
 
-        private RedisLockHandle(String resource, String token, OptionalLong fencingToken) {
+        private RedisLockHandle(String resource, String token, OptionalLong fencingToken, Timer.Sample heldSample) {
             this.resource = resource;
             this.token = token;
             this.fencingToken = fencingToken;
+            this.heldSample = heldSample;
         }
 
         @Override
@@ -181,6 +186,11 @@ public class RedisDistributedLock implements DistributedLock {
 
         @Override
         public void close() {
+            if (heldRecorded.compareAndSet(false, true)) {
+                heldSample.stop(Timer.builder("redis.lock.held")
+                        .tag("resource", resource)
+                        .register(meterRegistry));
+            }
             RedisDistributedLock.this.release(resource, token);
         }
     }

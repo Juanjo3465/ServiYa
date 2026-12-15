@@ -205,6 +205,8 @@ class RedisDistributedLockTest {
         assertThat(counter(registry, "redis.lock.renew", "lost")).isEqualTo(1.0);
         assertThat(counter(registry, "redis.lock.release", "released")).isEqualTo(1.0);
         assertThat(counter(registry, "redis.lock.release", "lost")).isEqualTo(1.0);
+        // redis.lock.held (Timer, §3.5): debe registrar exactamente 1 muestra aunque close() se llame dos veces.
+        assertThat(registry.get("redis.lock.held").tag("resource", resource).timer().count()).isEqualTo(1L);
     }
 
     private static double counter(SimpleMeterRegistry reg, String name, String result) {

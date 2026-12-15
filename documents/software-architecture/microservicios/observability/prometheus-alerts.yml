@@ -75,3 +75,75 @@ groups:
         annotations:
           summary: "401 spike at the gateway"
           description: ">5 401/s for 5m. Mass invalid/expired tokens or a misconfigured client."
+
+  # --- Redis coordination alerts (Phase 5 of guia-redis-implementacion.md, D-18) ---
+  # Complementary to RedisCoordBreakerOpen above (no duplication). Scraped via redis-exporter (:9121)
+  # and monolith/gateway management ports (:9090).
+  - name: serviya-redis
+    rules:
+      # --- High memory: used_memory / maxmemory > 80 % in redis-coord ---
+      - alert: RedisCoordHighMemory
+        expr: >
+          redis_memory_max_bytes{job="redis-coord"} > 0
+          and (redis_memory_used_bytes{job="redis-coord"} / redis_memory_max_bytes{job="redis-coord"}) > 0.80
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord memory usage above 80%"
+          description: "redis-coord is using {{ $value | humanizePercentage }} of maxmemory. Because policy is noeviction, reaching 100% will reject writes (OOM)."
+
+      # --- Evictions in coord: must ALWAYS be 0 (noeviction policy) ---
+      - alert: RedisCoordEvictionsDetected
+        expr: increase(redis_evicted_keys_total{job="redis-coord"}[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Unexpected key evictions in redis-coord"
+          description: "{{ $value }} keys evicted in redis-coord in 5m. Evicting locks is a correctness bug; check maxmemory-policy (must be noeviction)."
+
+      # --- Rejected writes due to OOM in coord ---
+      - alert: RedisCoordOomErrors
+        expr: increase(redis_errors_total{job="redis-coord",err="OOM"}[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "redis-coord rejecting writes (OOM)"
+          description: "{{ $value }} OOM error(s) in redis-coord in 5m. Locks and rate-limit writes are failing; inspect big keys and memory limit."
+
+      # --- High average command latency (> 50ms over 5m) ---
+      - alert: RedisCoordCommandLatencyHigh
+        expr: >
+          sum(rate(redis_commands_duration_seconds_total{job="redis-coord"}[5m]))
+          / clamp_min(sum(rate(redis_commands_total{job="redis-coord"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord average command latency > 50ms"
+          description: "Average command duration in redis-coord is {{ $value | humanizeDuration }}. Check SLOWLOG, CPU, or Lua script execution time."
+
+      # --- Rejected client connections ---
+      - alert: RedisCoordRejectedConnections
+        expr: increase(redis_rejected_connections_total{job="redis-coord"}[5m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "redis-coord rejected client connections"
+          description: "{{ $value }} connection(s) rejected in 5m (maxclients reached). Inspect connected_clients and connection pools."
+
+      # --- Instance down or exporter unreachable ---
+      - alert: RedisCoordDown
+        expr: up{job="redis-coord"} == 0 or redis_up{job="redis-coord"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "redis-coord is DOWN or unreachable"
+          description: "redis-exporter cannot scrape redis-coord (or exporter itself is down) for >1m. Schedulers are fail-closed and rate limits run in fallback mode."
+
+      # --- Lost distributed locks (renewal failed because lock expired or was stolen) ---
+      - alert: RedisLockLost
+        expr: increase(redis_lock_renew_total{result="lost"}[5m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Distributed lock lost during renewal"
+          description: "Lock '{{ $labels.resource }}' lost {{ $value }} time(s) in 5m during renew. Review task duration (redis_lock_held_seconds) vs lock TTL."

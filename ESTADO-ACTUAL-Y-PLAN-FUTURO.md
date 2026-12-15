@@ -1150,15 +1150,16 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
 > (Redis colgado): primeras req ~650ms (2×300ms), breaker abre, resto fast-fail ~20ms, todas 401 (OPEN
 > sigue sirviendo); al recuperar, 429 vuelve a aplicar; arranque con Redis detenido OK.
 >
-> **Fase 5 (observabilidad + pruebas) — slice A ✅ (2026-10-11):** observabilidad **del lado de la
-> aplicación**. Métricas en `/actuator/prometheus` (`micrometer-registry-prometheus`), servido en un
-> **puerto de management separado (9090) NO publicado al host** (solo red interna; adelanta parte de Fase 7;
-> evita filtrar métricas internas por el 8080 público). Métricas: `ratelimit.decision`,
-> `resilience4j.circuitbreaker.*` y **nuevas** `redis.lock.acquire`/`redis.lock.renew`/`redis.lock.release`
-> (ciclo de vida completo del lock; `result=lost` en renew/release → alerta de locks perdidos). Pruebas:
-> contrato Lua + concurrencia ya cubiertos (lock 7 / limiter 7, +test de métricas). **DIFERIDO a Fase 7** (observabilidad externa, elegido en slice A): `redis_exporter` (usuario
-> `monitor`, D-18) + **Prometheus** + **Grafana** + dashboards + alertas, y CI. Sin retrabajo: Prometheus
-> solo scrapea el endpoint ya expuesto.
+> **Fase 5 (observabilidad + pruebas) ✅ COMPLETADA (slice A 2026-10-11 + cierre 2026-12-14):**
+> - *Lado aplicación (slice A):* `/actuator/prometheus` en puerto de management separado (`9090`, no publicado al host),
+>   métricas `ratelimit.decision`, `resilience4j.circuitbreaker.*`, `redis.lock.acquire`/`renew`/`release` y
+>   **`redis.lock.held`** (Timer, §3.5). Pruebas de contrato Lua, concurrencia y métricas con Testcontainers (`redis:8.2-alpine`)
+>   ejecutándose en CI (`.github/workflows/ci.yml`).
+> - *Observabilidad externa (cierre 2026-12-14, D-18, integrado sin duplicados):* `redis-exporter` (`oliver006/redis_exporter:v1.66.0-alpine`,
+>   usuario ACL `monitor`, red interna `serviya-redis-net`, sin puertos al host) en `infra/redis/docker-compose.redis.yml`;
+>   Prometheus existente (`docker-compose.yml`, conectado a `default` + `redis-net` y corregido el mount de `prometheus-alerts.yml`)
+>   scrapeando `redis-exporter:9121` (`job=redis-coord`, `redis_up=1`); grupo de alertas `serviya-redis` (7 reglas) añadido en
+>   `prometheus-alerts.yml`; dashboard auto-provisionado `documents/microservicios/observability/dashboards/serviya-redis.json` en Grafana.
 > **Siguiente: Fase 6** (caché sobre `redis-cache` — incluye el candidato M34 de cachear `isActive`).
 >
 > **Merge `main` → `redis` (2026-10-11):** integrados los 46 commits de `main` (fixes B1–B15, F01). 3
