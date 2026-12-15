@@ -724,10 +724,46 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
     `UserAuthenticationServiceTest` con envío de verificación en register, `AccountControllerIntegrationTest`);
     `SchemaValidationIT` con V1+V3+V4 contra MySQL real (`validate` verde); ArchUnit (9).
 - **M28 — Audit log transversal** de acciones sensibles/admin (hoy solo existe `report_actions`).
+  **✅ RESUELTO (2026-12-14):** ampliada la tabla `security_audit` (T6.1) a audit log transversal vía migración
+  `V5__audit_log_transversal.sql` (`event_type` de `ENUM` cerrado a `VARCHAR(40)`, nuevas columnas `actor_id`,
+  `target_type`, `target_id` e índices `idx_security_audit_actor` y `idx_security_audit_target`).
+  - *Kernel `shared/audit`*: nuevos tipos en `AuditEventType` (`UNBAN`, `ROLE_GRANT`, `EMAIL_CHANGE`,
+    `EMAIL_VERIFY`, `ADMIN_USER_CREATE`, `ADMIN_USER_UPDATE`, `ADMIN_USER_DELETE`, `ADMIN_SERVICE_DELETE`,
+    `MODERATION_WARN`, `MODERATION_BAN`, `MODERATION_REVERT_FEEDBACK`, `MODERATION_MARK_NOT_PROVIDED`,
+    `MODERATION_CLOSE_REPORT`); sobrecarga `SecurityAuditServicePort.recordAction(type, actorId, subjectUserId,
+    targetType, targetId, success, detail)` con truncado seguro a 500 chars y mejor esfuerzo; puerto de lectura
+    `SecurityAuditQueryPort` + `SecurityAuditRepository.search(...)`.
+  - *Cableado*: `AdminService` (crear/editar/eliminar usuario, conceder/revocar rol, ban/unban, eliminar
+    servicio — sin loguear valores PII en `detail`, solo nombres de campos), `ModerationService` (warn, ban,
+    revert feedback, mark not provided, close report) y `UserService` (`EMAIL_CHANGE`, `EMAIL_VERIFY`).
+  - *Consulta admin*: `GET /api/v1/admin/audit-logs` (`AdminAuditController` + `AdminAuditApi`, protegido bajo
+    `/api/v1/admin/**`, paginado y filtrable por `eventType`, `actorId`, `userId`, `targetType`).
+  - *Verificado*: `SecurityAuditServiceTest`, `AdminServiceTest`, `ModerationServiceTest`, `UserServiceTest` y
+    ArchUnit en verde.
 - **M29 — MFA para admins** + bloqueo progresivo en login (complementa el rate limiting).
 - **M30 — Validación consistente**: activar `@Valid` donde falta (slots), validar formatos
   (teléfono/documento/precio/coordenadas), y reglas de negocio como **422** (no `IllegalArgumentException`
   →500).
+  **✅ RESUELTO (2026-12-14):**
+  - *`@Valid` en slots y multipart*: activado `@Valid` en `OffererAvailabilityApi#setSchedule` (ubicado en la
+    interfaz para cumplir la regla `HV000151` de Bean Validation); corregido `@Size` inválido sobre `byte` en
+    `UpdateServiceAvailabilityForm` → `@Min(0) @Max(6)` (y añadido `@Min(0) @Max(6)` en `AvailabilitySlotForm` y
+    `CreateServiceAvailabilityForm`); validación programática con `jakarta.validation.Validator` en
+    `ServiceController` (`create`/`update` multipart) para hacer efectivos `@DecimalMin/@DecimalMax` del precio y
+    demás constraints de `CreateServiceForm`/`UpdateServiceForm`.
+  - *Formatos transversales*: `ValidationPatterns` (`shared/validation`) aplicado a teléfono (`RegisterUserForm`,
+    `CreateUserByAdminForm`, `UpdateUserByAdminForm`, `UpdateProfileForm`), tipo/número de documento
+    (`RegisterUserForm`, `CreateUserByAdminForm`) y coordenadas `latitude` [-90, 90] / `longitude` [-180, 180]
+    (`CreateAddressForm`, `UpdateAddressForm`, `RegisterUserForm`).
+  - *Reglas de negocio → 422 y validación → 400*: `GlobalExceptionHandler` mapea `BusinessRuleException` a
+    **422 Unprocessable Entity** (`BUSINESS_RULE`) y añade handlers para `HandlerMethodValidationException` y
+    `ConstraintViolationException` → **400** (`VALIDATION_FAILED`). Reemplazados los `IllegalArgumentException`
+    de reglas de negocio por `BusinessRuleException` (422) o `ResourceNotFoundException` (404) en
+    `OffererAvailabilityService`, `ServiceAvailabilityService`, `ServiceAvailabilityPersistenceAdapter`,
+    `ServiceAvailability`, `ServicePhotoStorageService`, `UserProfilePhotoStorageService`, `ServiceController` y
+    `UserService`.
+  - *Verificado*: `ValidationConsistencyTest`, `ErrorResponseContractTest` (422), `OffererAvailabilityControllerIntegrationTest`
+    (`@Valid` sobre `List<AvailabilitySlotForm>` → 400 `VALIDATION_FAILED`) y suite de servicios en verde.
 - **M31 — Idempotency keys** en POST de estado (aceptar/crear): elimina la clase "doble submit",
   incluida la carrera de propuestas (B8) a nivel de API.
   **✅ RESUELTO (2026-12-14):** mecanismo opt-in por cabecera `Idempotency-Key` sobre endpoints POST
@@ -877,14 +913,21 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
   (equipo distinto) es el caso más visible: **(i) formato de error** — RECONCILIADO 2026-11-22: el chat usa
   **RFC 9457 (Problem Details)**, una elección de estándar documentada (su `openapi.json`/guía) y probada, y
   se **acepta como variante equivalente** del contrato 4.4 (invariante: `code` estable + mensaje +
-  correlation-id; `api.js` ya maneja ambas formas; ver guía §4.4). Queda un **ajuste blando**: alinear con el
-  equipo de chat los **valores** de `code` transversales (`CHAT_RATE_LIMITED`→`RATE_LIMITED`, los 403 de
-  dominio→`FORBIDDEN`) para que un cliente que ramifica por `code` vea los mismos valores en todos los
-  servicios. **(ii) clave de MDC divergente** (`correlationId` vs `requestId`); **(iii) sin métricas**.
-  Acción: **checklist transversal por servicio** (resource server ES256, error 4.4 con `code` estándar,
-  métricas `/prometheus`, correlación con clave unificada, auditoría si aplica, **y alta en la rutina de CI**)
-  atado a los **contract tests (M24 / T6.19–21)** y a la definición de "listo" de cada servicio nuevo. Los
-  contract tests son la red que evita que esto se repita.
+  correlation-id; `api.js` ya maneja ambas formas; ver guía §4.4).
+  **✅ RESUELTO (2026-12-14):** cerradas las divergencias pendientes y formalizado el checklist transversal:
+  - *(i) Códigos transversales alineados en `chat-service`*: `RateLimitExceededException` emite `RATE_LIMITED`
+    (antes `CHAT_RATE_LIMITED`), `GlobalExceptionHandler` emite `BAD_REQUEST` e `INTERNAL_ERROR` (y
+    `ChatWebSocketHandler` emite `INTERNAL_ERROR`). Se mantienen los subcódigos de dominio 403
+    (`CHAT_NOT_PARTICIPANT`, `CHAT_USER_SUSPENDED`) porque la UI ramifica por ellos (mismo criterio que
+    `EMAIL_NOT_VERIFIED` en M27). `frontend/serviya/src/modules/chat/utils.js` soporta `RATE_LIMITED` (conservando
+    `CHAT_RATE_LIMITED` como alias retrocompatible). Verificado con `ChatErrorContractTest` + `SendMessageServiceTest`.
+  - *(ii) Clave MDC unificada (`correlationId`)*: corregido `identity-service/application.yaml` (`requestId` →
+    `correlationId`) y añadido `logging.pattern.level: "%5p [%X{correlationId:-}]"` en `chat-service/application.yaml`
+    para logs de texto en desarrollo.
+  - *(iii) Métricas `/prometheus`*: ya expuestas en puerto privado `9090` en los 5 servicios (`serviya`,
+    `api-gateway`, `notifications-service`, `chat-service`, `identity-service`), todos en la matriz de CI.
+  - *(iv) Checklist transversal*: documentada la definición de «Listo» y la matriz de cumplimiento en
+    `documents/microservicios/CHECKLIST-TRANSVERSAL-SERVICIOS.md`.
 
   > **⚙️ REGLA DE CI (2026-11-22):** **todo microservicio nuevo debe añadirse a la matriz de la rutina de CI**
   > (`.github/workflows/ci.yml`, job `backend-test`, lista `matrix.module`), para que sus tests —incluidos los

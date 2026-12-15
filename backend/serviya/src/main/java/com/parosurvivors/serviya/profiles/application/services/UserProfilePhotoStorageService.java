@@ -1,5 +1,6 @@
 package com.parosurvivors.serviya.profiles.application.services;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.storage.application.FileStoragePort;
 import java.util.Locale;
 import java.util.Optional;
@@ -32,7 +33,7 @@ public class UserProfilePhotoStorageService {
         String originalName = Optional.ofNullable(file.getOriginalFilename()).orElse("profile");
         String extension = getExtension(originalName);
         if (!isValidImage(file, extension)) {
-            throw new IllegalArgumentException("Solo se permiten archivos de imagen (jpg, jpeg, png, webp, gif)");
+            throw new BusinessRuleException("Solo se permiten archivos de imagen (jpg, jpeg, png, webp, gif)");
         }
 
         String fileName = UUID.randomUUID() + (extension.isBlank() ? "" : "." + extension);

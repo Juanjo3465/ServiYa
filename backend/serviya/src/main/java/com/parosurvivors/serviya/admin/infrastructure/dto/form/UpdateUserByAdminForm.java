@@ -1,7 +1,9 @@
 package com.parosurvivors.serviya.admin.infrastructure.dto.form;
 
+import com.parosurvivors.serviya.shared.validation.ValidationPatterns;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Pattern;
 
 /**
  * Entrada web (Form) de edicion de un usuario por el administrador.
@@ -13,6 +15,7 @@ import jakarta.validation.constraints.Email;
 public record UpdateUserByAdminForm(
         @Email String email,
         String fullName,
+        @Pattern(regexp = ValidationPatterns.PHONE, message = ValidationPatterns.PHONE_MESSAGE)
         String phone,
         String photoUrl,
         String description) {

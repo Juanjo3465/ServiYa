@@ -11,12 +11,15 @@ import com.parosurvivors.serviya.services.infrastructure.dto.form.UpdateServiceF
 import com.parosurvivors.serviya.services.infrastructure.dto.response.ServiceResponse;
 import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceWebMapper;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.idempotency.Idempotent;
 import com.parosurvivors.serviya.shared.ratelimit.RateLimit;
 import com.parosurvivors.serviya.shared.security.CurrentUser;
 import com.parosurvivors.serviya.shared.security.RequiresVerifiedEmail;
 import io.swagger.v3.oas.annotations.Parameter;
-import jakarta.validation.Valid;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +28,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Adaptador de entrada (REST) de servicios. Placeholder funcional: enruta, mapea Form->Command y
@@ -39,6 +43,7 @@ public class ServiceController implements ServiceApi {
     private final MarketplaceServicePort marketplaceService;
     private final ServiceWebMapper mapper;
     private final ServicePhotoStorageService photoStorageService;
+    private final Validator validator;
 
     @Override
     @PostMapping(value = "/api/v1/services", consumes = {"multipart/form-data"})
@@ -63,6 +68,7 @@ public class ServiceController implements ServiceApi {
                 parseInteger(averageDurationMinutes),
                 parseDecimal(operationRadiusKm),
                 currentOffererId());
+        validateForm(form);
 
         Service createdService = marketplaceService.create(mapper.toCommand(form, currentOffererId()));
         if (photos != null && !photos.isEmpty()) {
@@ -121,6 +127,7 @@ public class ServiceController implements ServiceApi {
                 parseLong(categoryId),
                 parseInteger(averageDurationMinutes),
                 parseDecimal(operationRadiusKm));
+        validateForm(form);
 
         Service updatedService = marketplaceService.update(mapper.toCommand(form, id), CurrentUser.id(), CurrentUser.isAdmin());
         List<String> retainedPhotos = existingPhotos == null ? List.of() : existingPhotos.stream().filter(p -> p != null && !p.isBlank()).toList();
@@ -129,7 +136,7 @@ public class ServiceController implements ServiceApi {
         }
         if (photos != null && !photos.isEmpty()) {
             if (retainedPhotos.size() + photos.size() > 15) {
-                throw new IllegalArgumentException("Máximo 15 fotos por servicio");
+                throw new BusinessRuleException("Máximo 15 fotos por servicio");
             }
             List<String> savedPaths = photoStorageService.storePhotos(id, photos);
             List<String> finalPhotos = new java.util.ArrayList<>(retainedPhotos);
@@ -223,6 +230,13 @@ public class ServiceController implements ServiceApi {
             @Parameter(description = "ID del servicio") @PathVariable Long id) {
         marketplaceService.deactivate(id, CurrentUser.id(), CurrentUser.isAdmin());
         return ResponseEntity.noContent().build();
+    }
+
+    private <T> void validateForm(T form) {
+        Set<ConstraintViolation<T>> violations = validator.validate(form);
+        if (!violations.isEmpty()) {
+            throw new ConstraintViolationException(violations);
+        }
     }
 
     private Long currentOffererId() {

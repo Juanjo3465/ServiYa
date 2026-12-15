@@ -33,11 +33,34 @@ class SecurityAuditServiceTest {
         SecurityAuditEntry entry = captor.getValue();
         assertThat(entry.eventType()).isEqualTo(AuditEventType.LOGIN_SUCCESS);
         assertThat(entry.userId()).isEqualTo(42L);
+        assertThat(entry.actorId()).isEqualTo(42L);
+        assertThat(entry.targetType()).isNull();
+        assertThat(entry.targetId()).isNull();
         assertThat(entry.success()).isTrue();
         assertThat(entry.ip()).isEqualTo("1.2.3.4");
         assertThat(entry.userAgent()).isEqualTo("curl/8");
         assertThat(entry.correlationId()).isEqualTo("corr-123");
         assertThat(entry.occurredAt()).isNotNull();
+    }
+
+    @Test
+    void recordActionCapturesActorTargetAndTruncatesLongDetail() {
+        SecurityAuditContext.set("10.0.0.1", "admin-ui", "corr-admin");
+        String longDetail = "x".repeat(600);
+        new SecurityAuditService(auditPort).recordAction(
+                AuditEventType.ADMIN_SERVICE_DELETE, 1L, null, "SERVICE", 99L, longDetail);
+
+        ArgumentCaptor<SecurityAuditEntry> captor = ArgumentCaptor.forClass(SecurityAuditEntry.class);
+        verify(auditPort).record(captor.capture());
+        SecurityAuditEntry entry = captor.getValue();
+        assertThat(entry.eventType()).isEqualTo(AuditEventType.ADMIN_SERVICE_DELETE);
+        assertThat(entry.actorId()).isEqualTo(1L);
+        assertThat(entry.userId()).isNull();
+        assertThat(entry.targetType()).isEqualTo("SERVICE");
+        assertThat(entry.targetId()).isEqualTo(99L);
+        assertThat(entry.success()).isTrue();
+        assertThat(entry.detail()).hasSize(500);
+        assertThat(entry.correlationId()).isEqualTo("corr-admin");
     }
 
     @Test

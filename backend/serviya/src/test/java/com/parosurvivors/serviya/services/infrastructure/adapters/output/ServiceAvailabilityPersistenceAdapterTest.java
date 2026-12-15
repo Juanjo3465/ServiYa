@@ -10,6 +10,7 @@ import com.parosurvivors.serviya.services.domain.ServiceAvailability;
 import com.parosurvivors.serviya.services.infrastructure.entities.ServiceAvailabilityEntity;
 import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceAvailabilityPersistenceMapper;
 import com.parosurvivors.serviya.services.infrastructure.repositories.ServiceAvailabilityRepository;
+import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -134,7 +135,7 @@ class ServiceAvailabilityPersistenceAdapterTest {
         when(repository.findById(99L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> adapter.findById(99L))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Disponibilidad no encontrada");
     }
 }

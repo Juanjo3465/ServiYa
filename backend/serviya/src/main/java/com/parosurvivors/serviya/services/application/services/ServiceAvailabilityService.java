@@ -11,6 +11,8 @@ import com.parosurvivors.serviya.services.application.dto.command.UpdateServiceA
 import com.parosurvivors.serviya.services.application.ports.input.ServiceAvailabilityServicePort;
 import com.parosurvivors.serviya.services.application.ports.output.ServiceAvailabilityPersistencePort;
 import com.parosurvivors.serviya.services.domain.ServiceAvailability;
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
+import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 
 import lombok.RequiredArgsConstructor;
 
@@ -59,25 +61,25 @@ public class ServiceAvailabilityService implements ServiceAvailabilityServicePor
 
     private void validate(CreateServiceAvailabilityCommand command) {
         if (command.serviceId() == null) {
-            throw new IllegalArgumentException("serviceId es requerido");
+            throw new BusinessRuleException("serviceId es requerido");
         }
         if (command.weekDay() < 0 || command.weekDay() > 6) {
-            throw new IllegalArgumentException("weekDay inválido");
+            throw new BusinessRuleException("weekDay inválido");
         }
         if (command.startTime() == null || command.endTime() == null || !command.startTime().isBefore(command.endTime())) {
-            throw new IllegalArgumentException("Rango de horario inválido");
+            throw new BusinessRuleException("Rango de horario inválido");
         }
     }
 
     private void validateForUpdate(UpdateServiceAvailabilityCommand command, ServiceAvailability existing) {
         if (existing == null) {
-            throw new IllegalArgumentException("Disponibilidad no encontrada");
+            throw new ResourceNotFoundException("Disponibilidad no encontrada");
         }
         if (command.weekDay() < 0 || command.weekDay() > 6) {
-            throw new IllegalArgumentException("weekDay inválido");
+            throw new BusinessRuleException("weekDay inválido");
         }
         if (command.startTime() == null || command.endTime() == null || !command.startTime().isBefore(command.endTime())) {
-            throw new IllegalArgumentException("Rango de horario inválido");
+            throw new BusinessRuleException("Rango de horario inválido");
         }
     }
 }

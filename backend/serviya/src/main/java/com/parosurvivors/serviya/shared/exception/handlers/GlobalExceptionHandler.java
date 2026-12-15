@@ -9,6 +9,7 @@ import com.parosurvivors.serviya.shared.exceptions.RateLimitExceededException;
 import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import com.parosurvivors.serviya.shared.exceptions.UnauthorizedException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -17,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -51,9 +53,10 @@ public class GlobalExceptionHandler {
         return build(request, HttpStatus.CONFLICT, "CONFLICT", ex.getMessage());
     }
 
+    /** Regla de negocio violada (M30) -> 422 Unprocessable Entity (no 400 ni 500). */
     @ExceptionHandler(BusinessRuleException.class)
     public ResponseEntity<ErrorResponse> handleBusinessRule(BusinessRuleException ex, HttpServletRequest request) {
-        return build(request, HttpStatus.BAD_REQUEST, "BUSINESS_RULE", ex.getMessage());
+        return build(request, HttpStatus.UNPROCESSABLE_ENTITY, "BUSINESS_RULE", ex.getMessage());
     }
 
     /** Autenticación fallida (login, baneo, token ausente/ inválido) -> 401. El cliente debe refrescar/reautenticar. */
@@ -80,7 +83,35 @@ public class GlobalExceptionHandler {
         String message = ex.getBindingResult().getFieldErrors().stream()
                 .map(error -> error.getField() + ": " + error.getDefaultMessage())
                 .collect(Collectors.joining(", "));
+        if (message.isBlank()) {
+            message = ex.getBindingResult().getGlobalErrors().stream()
+                    .map(error -> error.getObjectName() + ": " + error.getDefaultMessage())
+                    .collect(Collectors.joining(", "));
+        }
         return build(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", message);
+    }
+
+    /** Validación en colecciones/parámetros de método (p. ej. {@code @Valid List<Form>}, M30) -> 400. */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleMethodValidation(
+            HandlerMethodValidationException ex, HttpServletRequest request) {
+        String message = ex.getParameterValidationResults().stream()
+                .flatMap(result -> result.getResolvableErrors().stream())
+                .map(error -> error.getDefaultMessage() != null ? error.getDefaultMessage() : error.toString())
+                .collect(Collectors.joining(", "));
+        return build(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                message.isBlank() ? "Datos de entrada inválidos" : message);
+    }
+
+    /** Violaciones de Bean Validation programática o vía {@code @Validated} (M30) -> 400. */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ErrorResponse> handleConstraintViolation(
+            ConstraintViolationException ex, HttpServletRequest request) {
+        String message = ex.getConstraintViolations().stream()
+                .map(v -> v.getPropertyPath() + ": " + v.getMessage())
+                .collect(Collectors.joining(", "));
+        return build(request, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                message.isBlank() ? "Datos de entrada inválidos" : message);
     }
 
     @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)

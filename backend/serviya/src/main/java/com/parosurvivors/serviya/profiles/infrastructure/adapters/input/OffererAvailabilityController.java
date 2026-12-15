@@ -5,7 +5,6 @@ import com.parosurvivors.serviya.profiles.infrastructure.adapters.input.api.Offe
 import com.parosurvivors.serviya.profiles.infrastructure.dto.form.AvailabilitySlotForm;
 import com.parosurvivors.serviya.profiles.infrastructure.dto.response.AvailabilitySlotResponse;
 import com.parosurvivors.serviya.profiles.infrastructure.mappers.OffererAvailabilityWebMapper;
-//import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -41,6 +40,7 @@ public class OffererAvailabilityController implements OffererAvailabilityApi {
         return ResponseEntity.ok(mapper.toResponses(offererAvailabilityService.getSchedule(currentUserId())));
     }
 
+    // @Valid vive en la interfaz OffererAvailabilityApi#setSchedule para respetar HV000151 (Bean Validation).
     @Override
     @PutMapping
     public ResponseEntity<Void> setSchedule(@RequestBody List<AvailabilitySlotForm> slots) {

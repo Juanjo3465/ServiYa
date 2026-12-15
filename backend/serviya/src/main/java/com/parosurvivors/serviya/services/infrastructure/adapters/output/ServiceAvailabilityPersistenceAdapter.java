@@ -4,6 +4,7 @@ import com.parosurvivors.serviya.services.application.ports.output.ServiceAvaila
 import com.parosurvivors.serviya.services.domain.ServiceAvailability;
 import com.parosurvivors.serviya.services.infrastructure.mappers.ServiceAvailabilityPersistenceMapper;
 import com.parosurvivors.serviya.services.infrastructure.repositories.ServiceAvailabilityRepository;
+import com.parosurvivors.serviya.shared.exceptions.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -43,6 +44,6 @@ public class ServiceAvailabilityPersistenceAdapter implements ServiceAvailabilit
     public ServiceAvailability findById(Long id) {
         return repository.findById(id)
                 .map(mapper::toDomain)
-                .orElseThrow(() -> new IllegalArgumentException("Disponibilidad no encontrada"));
+                .orElseThrow(() -> new ResourceNotFoundException("Disponibilidad no encontrada"));
     }
 }

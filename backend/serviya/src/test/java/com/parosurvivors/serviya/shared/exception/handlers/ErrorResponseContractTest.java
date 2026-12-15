@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.exceptions.ForbiddenException;
 import com.parosurvivors.serviya.shared.exceptions.UnauthorizedException;
 
@@ -37,6 +38,11 @@ class ErrorResponseContractTest {
         String unauthorized() {
             throw new UnauthorizedException("credenciales invalidas");
         }
+
+        @GetMapping("/contract-error/business-rule")
+        String businessRule() {
+            throw new BusinessRuleException("Rango de horario inválido");
+        }
     }
 
     private final MockMvc mvc = MockMvcBuilders
@@ -64,5 +70,17 @@ class ErrorResponseContractTest {
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.correlationId").value("corr-456"));
+    }
+
+    @Test
+    void businessRuleExceptionReturns422WithContract44Body() throws Exception {
+        mvc.perform(get("/contract-error/business-rule")
+                        .header("X-Request-Id", "corr-422")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.code").value("BUSINESS_RULE"))
+                .andExpect(jsonPath("$.message").value("Rango de horario inválido"))
+                .andExpect(jsonPath("$.correlationId").value("corr-422"));
     }
 }

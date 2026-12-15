@@ -1,5 +1,6 @@
 package com.parosurvivors.serviya.services.application.services;
 
+import com.parosurvivors.serviya.shared.exceptions.BusinessRuleException;
 import com.parosurvivors.serviya.shared.storage.application.FileStoragePort;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +37,7 @@ public class ServicePhotoStorageService {
                 .toList();
 
         if (validFiles.size() > 15) {
-            throw new IllegalArgumentException("Máximo 15 fotos por servicio");
+            throw new BusinessRuleException("Máximo 15 fotos por servicio");
         }
 
         List<String> storedPaths = new ArrayList<>();
@@ -44,7 +45,7 @@ public class ServicePhotoStorageService {
             String originalName = Optional.ofNullable(file.getOriginalFilename()).orElse("photo");
             String extension = getExtension(originalName);
             if (!isValidImage(file, extension)) {
-                throw new IllegalArgumentException("Solo se permiten archivos de imagen (jpg, jpeg, png, webp, gif)");
+                throw new BusinessRuleException("Solo se permiten archivos de imagen (jpg, jpeg, png, webp, gif)");
             }
 
             String fileName = UUID.randomUUID() + (extension.isBlank() ? "" : "." + extension);
