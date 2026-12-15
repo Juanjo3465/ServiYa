@@ -111,6 +111,7 @@ app:
       ssl: ${REDIS_CACHE_SSL:false}
       timeout: ${REDIS_CACHE_TIMEOUT:1s}
       connect-timeout: ${REDIS_CACHE_CONNECT_TIMEOUT:2s}
+      key-version: ${REDIS_CACHE_KEY_VERSION:v1}
   # Rate limiting distribuido (deuda #6 / M13). Políticas en config (no en código) para ajustarlas sin
   # recompilar. algorithm: TOKEN_BUCKET (techo global, admite ráfaga) | SLIDING_WINDOW (exacto, sin
   # ráfaga de borde, para auth/costosos). failure-mode: OPEN (deja pasar si Redis cae) | CLOSED (rechaza).
@@ -189,7 +190,7 @@ management:
       # Doble defensa: aunque esté en el puerto no publicado, se mantiene el mínimo de detalle.
       group:
         redis:
-          include: redis
+          include: redis,redisCache
           show-details: when_authorized
 
 # Filtro de palabras (RNF-006): se censuran en todo texto libre antes de persistir

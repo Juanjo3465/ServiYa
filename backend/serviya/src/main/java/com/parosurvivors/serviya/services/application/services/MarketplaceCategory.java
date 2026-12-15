@@ -6,6 +6,8 @@ import com.parosurvivors.serviya.services.application.mappers.CategoryCommandMap
 import com.parosurvivors.serviya.services.application.ports.input.MarketplaceCategoryPort;
 import com.parosurvivors.serviya.services.application.ports.output.CategoryPersistencePort;
 import com.parosurvivors.serviya.services.domain.Category;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 import lombok.RequiredArgsConstructor;
 
@@ -16,14 +18,17 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 public class MarketplaceCategory implements MarketplaceCategoryPort {
-    
+
+    public static final String CACHE_CATEGORIES = "categories";
+
     private final CategoryPersistencePort persistencePort;
     private final CategoryCommandMapper mapper;
-    
+
     @Override
+    @CacheEvict(cacheNames = {CACHE_CATEGORIES, "platform-stats"}, allEntries = true)
     public Category create(CreateCategoryCommand command) {
         Category category = mapper.toDomain(command);
-        
+
         return persistencePort.save(category);
     }
 
@@ -33,10 +38,11 @@ public class MarketplaceCategory implements MarketplaceCategoryPort {
     }
 
     @Override
+    @Cacheable(cacheNames = CACHE_CATEGORIES, key = "'all'")
     public List<Category> getAll() {
         return persistencePort.findAll().stream()
                 .collect(Collectors.toList());
     }
-    
-    
+
+
 }

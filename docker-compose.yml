@@ -91,6 +91,12 @@ services:
       REDIS_COORD_USER: ${REDIS_COORD_USER:-svc-serviya-coord}
       REDIS_COORD_PASSWORD: ${REDIS_COORD_PASSWORD:-}
       REDIS_COORD_SSL: ${REDIS_COORD_SSL:-false}
+      # Redis cache (Fase 6). Instancia separada (allkeys-lfu, sin persistencia). Degrada con CacheErrorHandler si cae.
+      REDIS_CACHE_HOST: ${REDIS_CACHE_HOST:-redis-cache}
+      REDIS_CACHE_PORT: ${REDIS_CACHE_PORT:-6379}
+      REDIS_CACHE_USER: ${REDIS_CACHE_USER:-svc-serviya-cache}
+      REDIS_CACHE_PASSWORD: ${REDIS_CACHE_PASSWORD:-}
+      REDIS_CACHE_SSL: ${REDIS_CACHE_SSL:-false}
       # M5: backend de almacenamiento de fotos. Default 'local' (disco del contenedor) => sin cambio de
       # comportamiento. Para externalizar a MinIO: STORAGE_TYPE=s3 + levantar el profile 'minio' (que
       # aprovisiona el bucket serviya-uploads y el usuario serviya). Estado compartible entre réplicas.

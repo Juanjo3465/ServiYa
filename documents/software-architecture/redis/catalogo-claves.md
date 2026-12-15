@@ -78,6 +78,19 @@ max ~200 characters. The `v<N>` version increases when the **format** of the sto
 > travels as `SET key val PX <ms>` → covered by `+set`. **Re-render** `users.coord.acl` on deployment.
 > Written by `RedisTokenRevocationAdapter`.
 
+## Keys in use — application cache (**Phase 6** — implemented)
+
+> Ephemeral DTO caches on `redis-cache` (`allkeys-lfu`, no persistence, `CacheErrorHandler` degrades
+> safely to DB on Redis failure). Prefix `cache:serviya:v1:<cache-name>::<key>` (configurable via
+> `REDIS_CACHE_KEY_VERSION` to migrate `v1`→`v2` without deserialization errors). Typed JSON without
+> `@class` (D-10), `FAIL_ON_UNKNOWN_PROPERTIES = false`, TTL with ±10 % jitter (anti-avalanche), bulk
+> eviction via `SCAN` (`BatchStrategies.scan`). Written/read by `svc-serviya-cache` (`~cache:serviya:*`).
+
+| Key pattern | Instance | Type | TTL | Owner / Invalidation | Version |
+|---|---|---|---|---|---|
+| `cache:serviya:v1:platform-stats::summary` | cache | string (JSON) | 5 min ± 10 % | `statistics` (`PlatformStatsService.getPlatformStats`) — TTL + `@CacheEvict(allEntries=true)` on category creation | v1 |
+| `cache:serviya:v1:categories::all` | cache | string (JSON) | 30 min ± 10 % | `services` (`MarketplaceCategory.getAll`) — `@CacheEvict(allEntries=true)` on `MarketplaceCategory.create` | v1 |
+
 ## Planned — `fence:{<entity>}` (fencing, debt B8)
 
 > Fencing (`lock:{...}` + `fence:{...}` via `lock_acquire_fenced.lua`) is available in the API but

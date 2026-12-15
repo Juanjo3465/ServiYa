@@ -132,11 +132,11 @@ respecting the conventions of §3 but without deploying yet what is not used:
 
 | Deferred | To which phase | Note |
 |---|---|---|
-| `redis-cache` instance (container) | Phase 6 | Idle today; the config contract §3.3 is created now |
+| ~~`redis-cache` instance (container)~~ | ✅ Phase 6 (2026-12-14) | **DONE.** `redis-cache` (`allkeys-lfu`, no persistence, `tmpfs /data`) + `cache.conf` + `users.cache.acl.tpl` + `redis-cache-exporter` |
 | ~~Distributed rate limiting (debt #6 / M13)~~ | ✅ Phase 3 (2026-10-11) | **DONE.** `RateLimiter` on `redis-coord` (2 Lua algorithms); Bucket4j removed. Minor pending: annotate `@RateLimit` on search/report-create/account-security (policies already defined) |
-| Resilience (timeouts, circuit breaker, failure modes) | Phase 4 | D-07 / D-08 |
+| ~~Resilience (timeouts, circuit breaker, failure modes)~~ | ✅ Phase 4 (2026-10-11) | **DONE.** Resilience4j `redis-coord` breaker + differentiated timeouts (`300ms` hot / `2s` lock) |
 | ~~Observability (Micrometer/Prometheus/Grafana/`redis_exporter`)~~ | ✅ Phase 5 (2026-12-14) | **DONE (D-18).** `redis-exporter` (`monitor` ACL) + Prometheus scrape + 7 Redis alert rules (`serviya-redis`) + Grafana dashboard (`serviya-redis.json`) + `redis.lock.held` timer |
-| Cache (M34) + JSON serialization | Phase 6 | D-10 / D-12 / D-13 |
+| ~~Cache (M34) + JSON serialization~~ | ✅ Phase 6 (2026-12-14) | **DONE (D-10 / D-12 / D-13).** `RedisCacheConfig` + typed JSON (no `@class`) + ±10 % TTL jitter + `SCAN` + `CacheErrorHandler` + `platform-stats`/`categories` caches (future caches like M34/M39 plug in via `CacheSpec` beans) |
 | TLS, prod secret manager, backups, host tuning, runbooks | Phase 7 | D-14 / D-15 |
 | Actuator on a separate management port (not published to the host) | Phase 7 | Today health runs on the public 8080; in Phase 1 `show-details: when_authorized` was already set in the `redis` group to avoid leaking details. Prod: own `management.server.port` + no `ports:` in compose |
 | High availability (Sentinel/Cluster/managed) | Phase 8 | D-16 / D-17 |
@@ -706,12 +706,22 @@ on recovery, 429 applies again. Bucket4j removed from the `pom`.
 - Per-service cache ACL users (`~cache:<service>:*`).
 
 **Acceptance criteria:**
-- [ ] Second read is served from cache (hit metric).
-- [ ] Stopping `redis-cache` keeps the application working (slower).
-- [ ] The values in Redis are readable JSON.
-- [ ] When changing `v1` → `v2`, there are no deserialization errors.
-- [ ] No cache key without a TTL.
-- [ ] Caches registered in the catalog with their TTL and invalidation.
+- [x] Second read is served from cache (hit metric). *(Verified in `RedisCacheConfigTest` with `enableStatistics()` enabled.)*
+- [x] Stopping `redis-cache` keeps the application working (slower). *(Verified via `GracefulCacheErrorHandler` in `RedisCacheConfigTest`: logs `WARN` and continues without throwing.)*
+- [x] The values in Redis are readable JSON. *(Typed `Jackson2JsonRedisSerializer` without `@class`, `FAIL_ON_UNKNOWN_PROPERTIES = false`, verified against raw Redis string.)*
+- [x] When changing `v1` → `v2`, there are no deserialization errors. *(Configurable `REDIS_CACHE_KEY_VERSION` / `app.redis.cache.key-version`; verified `v1`→`v2` isolation in `RedisCacheConfigTest`.)*
+- [x] No cache key without a TTL. *(Mandatory `jitteredTtl` ±10 % via `TtlFunction`; verified TTL range in `RedisCacheConfigTest`.)*
+- [x] Caches registered in the catalog with their TTL and invalidation. *(Registered `platform-stats` and `categories` in `catalogo-claves.md`.)*
+
+**DONE (2026-12-14):**
+- **Infra:** `infra/redis/conf/cache.conf` (`allkeys-lfu`, `save ""`, `appendonly no`, `maxmemory 350mb`),
+  `infra/redis/acl/users.cache.acl.tpl` (`svc-serviya-cache` restricted to `~cache:serviya:*`, no `KEYS`),
+  `redis-cache` (`read_only: true`, `tmpfs: ["/data", "/tmp"]`, no published ports) + `redis-cache-exporter`
+  added to `infra/redis/docker-compose.redis.yml` and scraped by Prometheus (`job=redis-cache`).
+- **Application:** `shared/cache/RedisCacheConfig` (`@EnableCaching`, `cacheRedisConnectionFactory`, `RedisCacheManager`
+  with `BatchStrategies.scan(1000)`, ±10 % TTL jitter, typed JSON per `CacheSpec` bean, `GracefulCacheErrorHandler`,
+  `PING`-based `redisCacheHealthIndicator` in health group `redis`). First caches wired: `platform-stats` (5m ± 10 %)
+  and `categories` (30m ± 10 %, evicted on category creation). Modular design via `CacheSpec` passes ArchUnit (`ModuleBoundaryTest`).
 
 ---
 

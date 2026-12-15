@@ -742,6 +742,38 @@ Salvedades de config ya accionadas por el usuario: **M38** (secretos de dev fuer
 - **M30 — Validación consistente**: activar `@Valid` donde falta (slots), validar formatos
   (teléfono/documento/precio/coordenadas), y reglas de negocio como **422** (no `IllegalArgumentException`
   →500).
+  **✅ RESUELTO (2026-12-14):**
+  - **`@Valid` en listas:** `OffererAvailabilityController.setSchedule` ahora recibe
+    `@Valid @RequestBody List<@Valid AvailabilitySlotForm>` (el `@Valid` a nivel de elemento garantiza la
+    cascada a cada franja, no solo al contenedor). Antes el `import jakarta.validation.Valid` estaba
+    comentado y los elementos no se validaban.
+  - **Formatos (Bean Validation en los Forms):** coordenadas con rango geográfico
+    (`@DecimalMin/@DecimalMax`: lat [-90,90], lng [-180,180]) en `CreateAddressForm`, `UpdateAddressForm`
+    y `RegisterUserForm`; teléfono `@Pattern` (permisivo, acepta móviles con separadores) en
+    `RegisterUserForm`, `UpdateProfileForm`, `CreateUserByAdminForm`, `UpdateUserByAdminForm`; documento
+    `@Pattern` (`[A-Za-z0-9-]{3,30}`) en `RegisterUserForm` y `CreateUserByAdminForm`; `weekDay`
+    `@Min(0) @Max(6)` en `AvailabilitySlotForm`, `CreateServiceAvailabilityForm` y
+    `UpdateServiceAvailabilityForm`. (El precio ya estaba validado con `@DecimalMin/@DecimalMax` en
+    `CreateServiceForm`/`UpdateServiceForm`.) Patrones deliberadamente permisivos para no rechazar los
+    datos reales observados (p. ej. móviles de 10 dígitos).
+  - **Bug latente corregido:** `UpdateServiceAvailabilityForm` usaba `@Size(min=0,max=6)` sobre un `byte`,
+    inválido en Bean Validation (`UnexpectedTypeException` en tiempo de validación) → cambiado a
+    `@Min(0) @Max(6)`.
+  - **Reglas de negocio → 422, nunca 500:** `GlobalExceptionHandler` mapea `BusinessRuleException`→**422**
+    (`BUSINESS_RULE`) y añade una **red de seguridad** `IllegalArgumentException`→**400**
+    (`INVALID_ARGUMENT`) para argumentos que escapen de capas internas. Se convirtieron a excepciones de
+    dominio los `throw new IllegalArgumentException` que representaban reglas de negocio o recursos no
+    encontrados en `ServiceAvailabilityService`, `OffererAvailabilityService`, `ServicePhotoStorageService`,
+    `UserProfilePhotoStorageService`, `ServiceAvailability` (dominio), `UserService` (contraseña actual
+    incorrecta) y `ServiceController`. Los `IllegalArgumentException` de guardas nulas / enum desconocido /
+    almacenamiento se dejan como están: la red de seguridad los convierte en 400.
+  - **Tests:** actualizados los que asertaban `IllegalArgumentException` en rutas convertidas
+    (`ServiceAvailabilityServiceTest`, `ServiceAvailabilityTest`, `ServicePhotoStorageServiceTest`,
+    `UserServiceTest`) a `BusinessRuleException`/`ResourceNotFoundException`; `ErrorResponseContractTest`
+    gana dos casos de contrato 4.4 (422 `BUSINESS_RULE`, 400 `INVALID_ARGUMENT`).
+  - **Alineación cross-servicio:** el cuerpo de error 4.4 y los códigos ya son comunes a monolito, gateway
+    y notif (ver M42); el chat diverge con namespace `CHAT_*` (pendiente de unificar, M42). 422 ya estaba
+    en el catálogo de estados del diseño (`estructura-endpoints.md`: 422 regla de negocio).
 - **M31 — Idempotency keys** en POST de estado (aceptar/crear): elimina la clase "doble submit",
   incluida la carrera de propuestas (B8) a nivel de API.
   **✅ RESUELTO (2026-12-14):** mecanismo opt-in por cabecera `Idempotency-Key` sobre endpoints POST
@@ -1160,7 +1192,18 @@ las métricas**. Nota: el **chat es Java/Spring** (no Python, como se asumía), 
 >   Prometheus existente (`docker-compose.yml`, conectado a `default` + `redis-net` y corregido el mount de `prometheus-alerts.yml`)
 >   scrapeando `redis-exporter:9121` (`job=redis-coord`, `redis_up=1`); grupo de alertas `serviya-redis` (7 reglas) añadido en
 >   `prometheus-alerts.yml`; dashboard auto-provisionado `documents/microservicios/observability/dashboards/serviya-redis.json` en Grafana.
-> **Siguiente: Fase 6** (caché sobre `redis-cache` — incluye el candidato M34 de cachear `isActive`).
+>
+> **Fase 6 (caché sobre `redis-cache`) ✅ COMPLETADA (2026-12-14):**
+> - *Infraestructura (D-12 / D-13):* `infra/redis/conf/cache.conf` (`allkeys-lfu`, sin persistencia), `infra/redis/acl/users.cache.acl.tpl`
+>   (usuario `svc-serviya-cache` restringido a `~cache:serviya:*`, sin `KEYS`), servicio `redis-cache` (`read_only`, `tmpfs /data`,
+>   sin `ports:`) + `redis-cache-exporter` en `infra/redis/docker-compose.redis.yml` y job `redis-cache` en `prometheus.yml`.
+> - *Aplicación (D-10):* `shared/cache/RedisCacheConfig` + `CacheSpec` (patrón modular que pasa `ModuleBoundaryTest`),
+>   `RedisCacheManager` con prefijo `cache:serviya:v1:` (`REDIS_CACHE_KEY_VERSION`), serialización JSON tipada sin `@class`
+>   (`FAIL_ON_UNKNOWN_PROPERTIES=false`), TTL con jitter ±10 %, `BatchStrategies.scan(1000)`, estadísticas habilitadas,
+>   `GracefulCacheErrorHandler` (degrada a BD si `redis-cache` cae) y health por `PING` (`redisCacheHealthIndicator`).
+> - *Primeros cachés:* `platform-stats` (5m ± 10 %) y `categories` (30m ± 10 %, `@CacheEvict` al crear categoría). Verificado
+>   con `RedisCacheConfigTest` (5/5), `ModuleBoundaryTest` y `ServiyaApplicationTests` (15/15 verdes) + smoke en vivo.
+> **Siguiente: Fase 7** (endurecimiento para producción: TLS, gestor de secretos, backups RDB, tuning de host y runbooks).
 >
 > **Merge `main` → `redis` (2026-10-11):** integrados los 46 commits de `main` (fixes B1–B15, F01). 3
 > conflictos resueltos (2 schedulers + `application.yaml`) + 6 archivos auto-mergeados. **Decisión B9:** se

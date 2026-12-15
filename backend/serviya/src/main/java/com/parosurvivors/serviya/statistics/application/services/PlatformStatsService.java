@@ -8,6 +8,7 @@ import com.parosurvivors.serviya.statistics.application.dto.response.PlatformSta
 import com.parosurvivors.serviya.users.api.UserQueryApi;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -19,11 +20,14 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class PlatformStatsService {
 
+    public static final String CACHE_PLATFORM_STATS = "platform-stats";
+
     private final UserQueryApi userQueryApi;
     private final RequestQueryApi requestQueryApi;
     private final FeedbackQueryApi feedbackQueryApi;
     private final ServiceQueryApi serviceQueryApi;
 
+    @Cacheable(cacheNames = CACHE_PLATFORM_STATS, key = "'summary'")
     public PlatformStatsResponse getPlatformStats() {
         try {
             long activeOfferers = userQueryApi.findUserIdsByRole(Roles.OFFERER).size();

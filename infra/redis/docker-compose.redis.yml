@@ -49,6 +49,48 @@ services:
     networks: [redis-net]
     # SIN "ports:" — solo alcanzable desde Prometheus por la red interna serviya-redis-net
 
+  # Instancia de caché efímera (Fase 6, D-01 / D-12 / D-13): allkeys-lfu, sin persistencia, tmpfs /data.
+  # Antes del primer arranque: generar su ACL → (cd infra/redis/acl && ./render-acl.sh users.cache.acl.tpl users.cache.acl)
+  redis-cache:
+    image: redis:8.2-alpine
+    container_name: serviya-redis-cache
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./infra/redis/conf/cache.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./infra/redis/acl/users.cache.acl:/usr/local/etc/redis/users.acl:ro
+    environment:
+      REDISCLI_AUTH: ${REDIS_HEALTHCHECK_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "--user", "healthcheck", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    mem_limit: 512m
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/data", "/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [redis-net]
+    # SIN "ports:" — Redis no se expone fuera de la red interna
+
+  # Observabilidad de redis-cache (Fase 6 + D-18): usuario ACL `monitor`, sin puertos al host.
+  redis-cache-exporter:
+    image: oliver006/redis_exporter:v1.66.0-alpine
+    container_name: serviya-redis-cache-exporter
+    depends_on:
+      redis-cache:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: redis://redis-cache:6379
+      REDIS_USER: monitor
+      REDIS_PASSWORD: ${REDIS_MONITOR_PASSWORD}
+    mem_limit: 128m
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    networks: [redis-net]
+    # SIN "ports:" — solo alcanzable desde Prometheus por la red interna serviya-redis-net
+
   # Con Redis presente, notifications-service activa su sondeo de disponibilidad (modo degradado D-07/1a:
   # si redis-coord cae, difiere los correos). Definición PARCIAL: se fusiona con la del compose raíz.
   notifications-service:
